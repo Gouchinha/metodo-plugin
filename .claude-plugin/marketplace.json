@@ -1,0 +1,12 @@
+{
+	"name": "gouchinha",
+	"owner": { "name": "Rodrigo Goucha Alves" },
+	"description": "Plugins do Claude Code partilhados pelos repos do Gouchinha.",
+	"plugins": [
+		{
+			"name": "metodo",
+			"source": "./plugins/metodo",
+			"description": "A forma de trabalhar comum aos meus repos: pull ao arrancar, da ideia à spec, pendentes, testes primeiro, depurar pela causa, PR revista com lacunas de verificação, release com tag, EM-CURSO, MCP, lições, retrospetiva, gastos, lançador de sessões e fecho de sessão."
+		}
+	]
+}

@@ -1,0 +1,6 @@
+{"type": "user", "isSidechain": false, "message": {"role": "user", "content": "\u2026"}}
+{"type": "assistant", "isSidechain": false, "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "text"}]}}
+{"type": "assistant", "isSidechain": false, "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "tool_use"}]}}
+{"type": "user", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result"}]}}
+{"type": "assistant", "isSidechain": false, "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "tool_use"}]}}
+{"type": "user", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result"}]}}

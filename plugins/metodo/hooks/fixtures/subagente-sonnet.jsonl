@@ -1,0 +1,4 @@
+{"type": "user", "isSidechain": true, "agentId": "a5abe296c4d1c2941", "message": {"role": "user", "content": "\u2026"}}
+{"type": "user", "isSidechain": true, "agentId": "a5abe296c4d1c2941", "message": {"role": "user", "content": "\u2026"}}
+{"type": "assistant", "isSidechain": true, "agentId": "a5abe296c4d1c2941", "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [{"type": "tool_use"}]}}
+{"type": "user", "isSidechain": true, "agentId": "a5abe296c4d1c2941", "message": {"role": "user", "content": [{"type": "tool_result"}]}}

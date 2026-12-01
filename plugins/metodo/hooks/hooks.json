@@ -1,0 +1,173 @@
+{
+	"description": "Antes de tudo, pull ao abrir a sessão; o nome da sessão pela regra dos nomes; um aviso quando a sessão fica cara; o /security-review não fecha o turno; a fase do método a cada mensagem; uma guarda contra código sem método, outra contra código escrito fora do Sonnet, outra contra push de código por verificar e outra contra as ferramentas do MCP do GitHub que apagam o repo ou escrevem ficheiros por fora do git, e a folga do servidor quando se lança uma sessão; o trabalho em curso e o estado das PRs no nome da sessão; nos managers, o preview da PR a arrancar quando ela abre e a cada push; as linhas novas do docs/ideias.md no formato que o ideiasextension lê; e a verificação (lint, tipos e testes) antes de parar.",
+	"hooks": {
+		"SessionStart": [
+			{
+				"matcher": "startup|resume|clear",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pull-ao-arrancar.py\"",
+						"timeout": 120
+					}
+				]
+			},
+			{
+				"matcher": "startup|resume|fork",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/nome-da-sessao.py\"",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/continuar-apos-security-review.py\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/verificar-fim.sh\"",
+						"timeout": 1500,
+						"statusMessage": "A verificar os testes e o plugin..."
+					}
+				]
+			}
+		],
+		"UserPromptSubmit": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/aviso-gastos.py\"",
+						"timeout": 10
+					},
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/estado-da-sessao.py\"",
+						"timeout": 30
+					},
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py\"",
+						"timeout": 30
+					}
+				]
+			}
+		],
+		"PostToolUse": [
+			{
+				"matcher": "Bash|Skill|mcp__.*pull_request",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/estado-da-sessao.py\"",
+						"timeout": 30
+					}
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/preview-da-pr.py\"",
+						"timeout": 30
+					}
+				]
+			},
+			{
+				"matcher": "Write|Edit|MultiEdit",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ideias.py\" hook",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "AskUserQuestion",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py\"",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"PreToolUse": [
+			{
+				"matcher": "mcp__claude-code-remote__create_session",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/aviso-ao-lancar.py\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "mcp__.*__(delete_repository|delete_file|create_or_update_file|push_files)$",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guarda-mcp-github.py\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/verificar-antes-do-push.py\"",
+						"timeout": 20
+					}
+				]
+			},
+			{
+				"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/so-sonnet-implementa.py\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "AskUserQuestion",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py\"",
+						"timeout": 10
+					}
+				]
+			}
+		]
+	}
+}

@@ -1,0 +1,747 @@
+"""Testes do hook seguir-o-metodo.py (spec 004, US2 a US4).
+
+Correr: python3 -m unittest discover -s plugins/metodo/hooks -p 'testar_*.py'
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+HOOK = os.path.join(AQUI, "seguir-o-metodo.py")
+URL = "https://github.com/Gouchinha/moneymanager/pull/{}"
+
+SEM_FASE = ("Método — pedido novo: perguntas em escolha múltipla → spec (/metodo:ideia) → só depois "
+            "código; bug → /metodo:depurar; US já especificada → /metodo:us.")
+TRIAGEM = ("Método — 💡 triagem: a seguir, mais perguntas ou a spec em docs/features/ com commit docs:; "
+           "código não.")
+BUG = "Método — 🐞 bug: reproduzir com um teste que falha antes de corrigir; três tentativas falhadas → parar."
+US = ("Método — 🔨 US: teste que falha primeiro; código por um sub-agente Sonnet se esta sessão não é Sonnet; "
+       "um commit por US; CI verde antes de dar por feito.")
+US_2_5 = ("Método — 🔨 US2/5: teste que falha primeiro; código por um sub-agente Sonnet se esta sessão não é Sonnet; "
+          "um commit por US; CI verde antes de dar por feito.")
+REVISAO = "Método — 🔍 revisão: achados → corrigir ou perguntar; PR com «Depois do merge, testar»."
+PR_ABERTO = "Método — 🔵 PR aberto: CI verde e esperar o merge dele; não fazer push para a main."
+PR_DOCS = ("Método — 📄 PR docs: spec à espera da aprovação dele; código só quando ele mandar implementar, "
+           "por /metodo:us.")
+CI_VERMELHO = "Método — 🔴 CI vermelho: CI verde e esperar o merge dele; não fazer push para a main."
+MERGED = "Método — ✅ merged: trabalho novo nesta sessão → recomeça: perguntas → spec → código."
+
+
+def humano(texto="faz isto"):
+    return {"type": "user", "message": {"role": "user", "content": texto}}
+
+
+def chamada(nome, entrada, saida="ok", erro=False, n=[0]):
+    n[0] += 1
+    id_ = f"c{n[0]}"
+    return [{"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": id_, "name": nome, "input": entrada}]}},
+            {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": id_, "content": saida, "is_error": erro}]}}]
+
+
+def skill(nome):
+    return chamada("Skill", {"skill": nome})
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.config = os.path.join(self.tmp, "config")
+        os.makedirs(self.config)
+        self.repo = os.path.join(self.tmp, "app")
+        os.makedirs(self.repo)
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+
+    def transcript(self, *partes):
+        caminho = os.path.join(self.tmp, "s1.jsonl")
+        with open(caminho, "w") as f:
+            for parte in partes:
+                for linha in (parte if isinstance(parte, list) else [parte]):
+                    f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+        return caminho
+
+    def prs_guardadas(self, prs):
+        """O que o estado-da-sessao.py guarda das PRs da sessão."""
+        pasta = os.path.join(self.config, "metodo-estado")
+        os.makedirs(pasta, exist_ok=True)
+        with open(os.path.join(pasta, "titulo-s1.json"), "w") as f:
+            json.dump({"prs": prs}, f)
+
+    def correr(self, entrada):
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
+        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def mensagem(self, *partes, sem_transcript=False):
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                   "prompt": "faz isto"}
+        if not sem_transcript:
+            entrada["transcript_path"] = self.transcript(humano(), *partes)
+        saida = self.correr(entrada)
+        if saida is None:
+            return None
+        self.assertEqual(saida["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        return saida["hookSpecificOutput"]["additionalContext"]
+
+
+class LinhaDoMetodo(Base):
+    """US2: uma linha com a fase e o passo seguinte, a cada mensagem dele."""
+
+    def test_sem_fase(self):
+        self.assertEqual(self.mensagem(), SEM_FASE)
+
+    def test_triagem(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia")), TRIAGEM)
+
+    def test_spec_escrita_continua_triagem(self):
+        # 020: já não há 📝 docs feitos — fica 💡 triagem até abrir a PR
+        self.assertEqual(self.mensagem(skill("metodo:ideia"),
+                                       chamada("Write", {"file_path": "/r/app/docs/features/004-x.md"})), TRIAGEM)
+
+    def test_bug(self):
+        self.assertEqual(self.mensagem(skill("metodo:depurar")), BUG)
+
+    def test_us_e_us_com_numero(self):
+        self.assertEqual(self.mensagem(skill("metodo:us")), US)
+        self.assertEqual(self.mensagem(skill("metodo:us"), chamada(
+            "Bash", {"command": "python3 /p/hooks/estado-da-sessao.py --us 2/5"})), US_2_5)
+
+    def test_revisao(self):
+        self.assertEqual(self.mensagem(skill("metodo:pr")), REVISAO)
+
+    def test_pr_aberta_pelo_que_o_estado_da_sessao_guardou(self):
+        self.prs_guardadas({URL.format(7): {"state": "OPEN", "ci_vermelho": False,
+                                            "deploy_a_correr": False, "testar": False}})
+        self.assertEqual(self.mensagem(skill("metodo:us"), chamada(
+            "Bash", {"command": "gh pr create --title t --body b"}, URL.format(7))), PR_ABERTO)
+
+    def test_pr_fundida_recomeca(self):
+        self.prs_guardadas({URL.format(7): {"state": "MERGED", "ci_vermelho": False,
+                                            "deploy_a_correr": False, "testar": False}})
+        self.assertEqual(self.mensagem(chamada(
+            "Bash", {"command": "gh pr create --title t --body b"}, URL.format(7))), MERGED)
+
+    def test_pr_acabada_de_abrir_ainda_sem_estado_guardado(self):
+        # o estado-da-sessao.py corre em paralelo e ainda não guardou esta PR
+        self.assertEqual(self.mensagem(skill("metodo:us"), chamada(
+            "Bash", {"command": "gh pr create --title t --body b"}, URL.format(8))), PR_ABERTO)
+
+    def test_ci_vermelho_e_testar(self):
+        casos = [({"state": "OPEN", "ci_vermelho": True, "testar": False}, CI_VERMELHO),
+                 # guardada por uma versão antiga, a meio do deploy: 020 já não tem 🚀
+                 ({"state": "MERGED", "ci_vermelho": False, "deploy_a_correr": True, "testar": True},
+                  "Método — 🧪 testar: trabalho novo nesta sessão → recomeça: perguntas → spec → código."),
+                 ({"state": "MERGED", "ci_vermelho": False, "deploy_a_correr": False, "testar": True},
+                  "Método — 🧪 testar: trabalho novo nesta sessão → recomeça: perguntas → spec → código.")]
+        for pr, linha in casos:
+            self.prs_guardadas({URL.format(7): pr})
+            self.assertEqual(self.mensagem(chamada(
+                "Bash", {"command": "gh pr create --title t --body b"}, URL.format(7))), linha)
+
+    def test_pr_de_docs_aberta_e_com_ci_vermelho(self):
+        casos = [({"state": "OPEN", "ci_vermelho": False, "deploy_a_correr": False, "testar": False, "docs": True},
+                  PR_DOCS),
+                 ({"state": "OPEN", "ci_vermelho": True, "deploy_a_correr": False, "testar": False, "docs": True},
+                  CI_VERMELHO)]
+        for pr, linha in casos:
+            self.prs_guardadas({URL.format(7): pr})
+            self.assertEqual(self.mensagem(chamada(
+                "Bash", {"command": "gh pr create --title t --body b"}, URL.format(7))), linha)
+
+    def test_skill_escrita_na_propria_mensagem_ganha(self):
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                   "prompt": "/metodo:us spec 004",
+                   "transcript_path": self.transcript(humano(), skill("metodo:ideia"))}
+        self.assertEqual(self.correr(entrada)["hookSpecificOutput"]["additionalContext"], US)
+
+    def test_todas_as_linhas_curtas(self):
+        for linha in (SEM_FASE, TRIAGEM, BUG, US_2_5, REVISAO, PR_ABERTO, PR_DOCS, CI_VERMELHO, MERGED):
+            self.assertLessEqual(len(linha), 200, linha)
+
+    def test_sem_transcript_nao_diz_nada(self):
+        self.assertIsNone(self.mensagem(sem_transcript=True))
+
+    def test_estado_da_sessao_partido_nao_trava(self):
+        pasta = os.path.join(self.tmp, "hooks")
+        os.makedirs(pasta)
+        shutil.copy(HOOK, pasta)
+        with open(os.path.join(pasta, "estado-da-sessao.py"), "w") as f:
+            f.write("isto não é python(\n")
+        r = subprocess.run([sys.executable, os.path.join(pasta, "seguir-o-metodo.py")],
+                           input=json.dumps({"hook_event_name": "UserPromptSubmit"}),
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_entrada_estragada_nao_trava(self):
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config}
+        r = subprocess.run([sys.executable, HOOK], input="{nada", env=env, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+RESPOSTAS = ("Método — respostas recebidas: a seguir, mais perguntas ou a spec em docs/features/ "
+             "(commit docs:); código não, até ele mandar implementar.")
+
+
+class DepoisDasRespostas(Base):
+    """US3: depois de ele responder às perguntas da triagem, spec — não código."""
+
+    def respostas(self, *partes, ferramenta="AskUserQuestion", sem_transcript=False):
+        entrada = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": ferramenta, "tool_input": {"questions": []}, "tool_response": {}}
+        if not sem_transcript:
+            entrada["transcript_path"] = self.transcript(humano(), *partes)
+        saida = self.correr(entrada)
+        if saida is None:
+            return None
+        self.assertEqual(saida["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        return saida["hookSpecificOutput"]["additionalContext"]
+
+    def test_na_triagem_lembra_a_spec(self):
+        self.assertEqual(self.respostas(skill("metodo:ideia")), RESPOSTAS)
+
+    def test_fora_da_triagem_nada(self):
+        self.assertIsNone(self.respostas(skill("metodo:us")))
+        self.assertIsNone(self.respostas())
+
+    def test_so_depois_de_perguntas(self):
+        self.assertIsNone(self.respostas(skill("metodo:ideia"), ferramenta="Bash"))
+
+    def test_sem_transcript_nao_trava(self):
+        self.assertIsNone(self.respostas(sem_transcript=True))
+
+
+class GuardaDoCodigo(Base):
+    """US4: o primeiro Edit/Write a código sem método é negado, uma vez por sessão."""
+
+    def editar(self, caminho, *partes, ferramenta="Edit", extra=None):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano("muda o botão para azul"), *partes),
+                   "tool_name": ferramenta, "tool_input": {"file_path": caminho}, **(extra or {})}
+        saida = self.correr(entrada)
+        if saida is None:
+            return None
+        h = saida["hookSpecificOutput"]
+        self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "deny"))
+        return h["permissionDecisionReason"]
+
+    def codigo(self):
+        return os.path.join(self.repo, "src", "botao.py")
+
+    def test_nega_codigo_sem_metodo_com_a_razao(self):
+        razao = self.editar(self.codigo())
+        self.assertIn("Ainda não perguntaste nem há spec/US nesta sessão.", razao)
+        self.assertIn("/metodo:ideia", razao)
+        self.assertIn("/metodo:depurar", razao)
+        self.assertIn("/metodo:us", razao)
+        self.assertIn("tenta de novo", razao)
+
+    def test_so_nega_uma_vez_por_sessao(self):
+        self.assertIsNotNone(self.editar(self.codigo()))
+        self.assertIsNone(self.editar(self.codigo()))
+        self.assertIsNone(self.editar(os.path.join(self.repo, "outro.py"), ferramenta="Write"))
+
+    def test_write_multiedit_e_notebook_tambem(self):
+        self.assertIsNotNone(self.editar(self.codigo(), ferramenta="Write"))
+        shutil.rmtree(os.path.join(self.config, "metodo-estado"))
+        self.assertIsNotNone(self.editar(self.codigo(), ferramenta="MultiEdit"))
+        shutil.rmtree(os.path.join(self.config, "metodo-estado"))
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano()), "tool_name": "NotebookEdit",
+                   "tool_input": {"notebook_path": os.path.join(self.repo, "a.ipynb")}}
+        self.assertEqual(self.correr(entrada)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_passa_com_uma_skill_do_metodo(self):
+        self.assertIsNone(self.editar(self.codigo(), skill("metodo:release")))
+
+    def test_passa_com_skill_do_metodo_escrita_a_mao(self):
+        self.assertIsNone(self.editar(self.codigo(), humano("<command-name>/metodo:us</command-name>")))
+
+    def test_skill_de_fora_do_metodo_nao_conta(self):
+        self.assertIsNotNone(self.editar(self.codigo(), skill("simplify")))
+
+    def test_passa_depois_de_uma_pergunta_respondida(self):
+        self.assertIsNone(self.editar(self.codigo(), chamada("AskUserQuestion", {}, "Respostas: azul")))
+
+    def test_pergunta_negada_nao_conta_como_respondida(self):
+        self.assertIsNotNone(self.editar(self.codigo(), chamada(
+            "AskUserQuestion", {}, "PreToolUse:AskUserQuestion hook error: outra vez", erro=True)))
+
+    def test_docs_passa_sempre(self):
+        self.assertIsNone(self.editar(os.path.join(self.repo, "docs", "features", "001-x.md")))
+        self.assertIsNone(self.editar(os.path.join(self.repo, "docs", "EM-CURSO.md")))
+
+    def test_md_fora_de_docs_conta_como_codigo(self):
+        self.assertIsNotNone(self.editar(os.path.join(self.repo, "plugins", "x", "SKILL.md")))
+
+    def test_fora_do_repo_passa(self):
+        self.assertIsNone(self.editar(os.path.join(self.tmp, "memoria", "nota.md")))
+        self.assertIsNone(self.editar("/tmp/rascunho.py"))
+
+    def test_cwd_fora_de_um_repo_git_passa(self):
+        fora = os.path.join(self.tmp, "solto")
+        os.makedirs(fora)
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": fora,
+                   "transcript_path": self.transcript(humano()), "tool_name": "Edit",
+                   "tool_input": {"file_path": os.path.join(fora, "a.py")}}
+        self.assertIsNone(self.correr(entrada))
+
+    def test_docs_de_um_worktree_dentro_do_repo_passa(self):
+        wt = os.path.join(self.repo, ".claude", "worktrees", "x")
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", wt], check=True)
+        self.assertIsNone(self.editar(os.path.join(wt, "docs", "features", "008-x.md")))
+        self.assertIsNotNone(self.editar(os.path.join(wt, "src", "a.py")))
+
+    def test_uma_vez_por_cada_sessao(self):
+        self.assertIsNotNone(self.editar(self.codigo()))
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s2", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano()), "tool_name": "Edit",
+                   "tool_input": {"file_path": self.codigo()}}
+        self.assertEqual(self.correr(entrada)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_sem_session_id_nao_trava(self):
+        entrada = {"hook_event_name": "PreToolUse", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano()), "tool_name": "Edit",
+                   "tool_input": {"file_path": self.codigo()}}
+        self.assertIsNone(self.correr(entrada))
+
+    def test_edicoes_em_paralelo_so_uma_negada(self):
+        entrada = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                              "transcript_path": self.transcript(humano()), "tool_name": "Edit",
+                              "tool_input": {"file_path": self.codigo()}})
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config}
+        ps = [subprocess.Popen([sys.executable, HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               text=True, env=env) for _ in range(6)]
+        saidas = [p.communicate(entrada)[0] for p in ps]
+        self.assertEqual(sum("deny" in s for s in saidas), 1)
+
+    def test_sub_agente_passa(self):
+        self.assertIsNone(self.editar(self.codigo(), extra={"agent_id": "a123", "agent_type": "general-purpose"}))
+
+    def test_sem_transcript_nao_trava(self):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "Edit", "tool_input": {"file_path": self.codigo()}}
+        self.assertIsNone(self.correr(entrada))
+
+
+def escrito(texto):
+    """Texto visível que o Claude escreveu no chat (um bloco `text`)."""
+    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": texto}]}}
+
+
+def pensado(texto):
+    """Um bloco de pensamento: não está no chat, não conta."""
+    return {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": texto, "signature": "x"}]}}
+
+
+PERGUNTAS = {"questions": [
+    {"question": "Onde guardamos as respostas ditadas?", "header": "Onde", "multiSelect": False,
+     "options": [{"label": "No transcript (recomendada)", "description": "lê-se depois"},
+                 {"label": "Num ficheiro", "description": "docs/respostas.md"}]},
+    {"question": "Quem pode responder no chat?", "header": "Quem", "multiSelect": False,
+     "options": [{"label": "Só ele", "description": "a pessoa da sessão"},
+                 {"label": "Qualquer um", "description": "também sub-agentes"}]},
+]}
+
+LISTA = """Antes do seletor, as perguntas:
+
+1. **Onde guardamos as respostas  ditadas?**
+   - 1a. No transcript (recomendada) — lê-se depois
+   - 1b. Num ficheiro — docs/respostas.md
+2. Quem pode responder no chat?
+   - 2a. Só ele — a pessoa da sessão
+   - 2b. Qualquer um — também sub-agentes
+
+Podes responder no seletor ou aqui, por exemplo «1a, 2b»."""
+
+RECUSA = ("Escreve primeiro no chat as perguntas deste bloco (1., 2.; opções 1a, 1b; recomendada marcada; "
+          "uma linha por opção) e depois abre o seletor com as mesmas.")
+
+
+class PerguntasNoChat(Base):
+    """025 US2: o AskUserQuestion é recusado se as perguntas não estão escritas no chat antes."""
+
+    def perguntar(self, *partes, entrada_da_ferramenta=PERGUNTAS, extra=None, transcript=True):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": entrada_da_ferramenta, **(extra or {})}
+        if transcript:
+            entrada["transcript_path"] = self.transcript(humano("decide comigo"), *partes)
+        saida = self.correr(entrada)
+        if saida is None:
+            return None
+        h = saida["hookSpecificOutput"]
+        self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "deny"))
+        return h["permissionDecisionReason"]
+
+    def test_lista_completa_passa_sem_juntar_nada(self):
+        self.assertIsNone(self.perguntar(escrito(LISTA)))
+
+    def test_maiusculas_espacos_e_negrito_nao_contam(self):
+        self.assertIsNone(self.perguntar(escrito(LISTA.upper().replace(" ", "   "))))
+
+    def test_basta_o_inicio_da_pergunta(self):
+        self.assertIsNone(self.perguntar(escrito(LISTA.replace("respostas  ditadas?", "respostas…"))))
+
+    def test_lista_em_varias_mensagens_do_mesmo_turno_passa(self):
+        metade = LISTA.index("2. Quem")
+        self.assertIsNone(self.perguntar(escrito(LISTA[:metade]), chamada("Bash", {"command": "ls"}),
+                                         escrito(LISTA[metade:])))
+
+    def test_sem_lista_recusa_com_a_razao(self):
+        self.assertEqual(self.perguntar(), RECUSA)
+
+    def test_falta_uma_pergunta_recusa(self):
+        self.assertEqual(self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem"))), RECUSA)
+
+    def test_falta_uma_opcao_recusa(self):
+        self.assertEqual(self.perguntar(escrito(LISTA.replace("Num ficheiro", "Noutro sítio"))), RECUSA)
+
+    def test_lista_de_antes_da_ultima_mensagem_dele_nao_conta(self):
+        self.assertEqual(self.perguntar(escrito(LISTA), humano("e agora?")), RECUSA)
+
+    def test_so_conta_o_texto_visivel_nao_o_pensamento(self):
+        self.assertEqual(self.perguntar(pensado(LISTA)), RECUSA)
+
+    def test_texto_dentro_de_um_resultado_de_ferramenta_nao_conta(self):
+        self.assertEqual(self.perguntar(chamada("Bash", {"command": "cat lista.md"}, LISTA)), RECUSA)
+
+    def test_recusa_so_uma_vez_por_turno(self):
+        # o texto visível às vezes fica no transcript como bloco de pensamento vazio, e o hook não o vê:
+        # recusa uma vez e diz o formato; a segunda tentativa no mesmo turno passa, para não entrar em ciclo
+        recusada = chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True)
+        self.assertIsNone(self.perguntar(recusada))
+        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, [{"type": "text", "text": RECUSA}],
+                                                 erro=True)))
+
+    def test_recusa_de_um_turno_anterior_nao_conta(self):
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        humano("outra coisa")), RECUSA)
+
+    def test_segunda_tentativa_passa_qualquer_que_seja_o_texto_do_erro(self):
+        # o formato do tool_result de uma recusa não está garantido: basta um erro deste bloco neste turno
+        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS,
+                                                 "PreToolUse:AskUserQuestion hook error", erro=True)))
+
+    def test_recusa_de_outro_bloco_nao_deixa_passar_este(self):
+        outro = {"questions": [{"question": "Avançamos já com isto?", "header": "Já", "multiSelect": False,
+                                "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"),
+                                        entrada_da_ferramenta=outro), RECUSA)
+
+    def test_rotulos_curtos_nao_casam_dentro_de_outras_palavras(self):
+        sim_nao = {"questions": [{"question": "Faz sentido assim?", "header": "S", "multiSelect": False,
+                                  "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
+        self.assertEqual(self.perguntar(escrito("Faz sentido assim? Não sei, é simples."),
+                                        entrada_da_ferramenta=sim_nao), RECUSA)
+        self.assertIsNone(self.perguntar(escrito("1. Faz sentido assim?\n- **1a.** Sim (recomendada) — a\n"
+                                                 "- 1b) Não — b\n\nResponde aqui ou no seletor («1a»)."),
+                                         entrada_da_ferramenta=sim_nao))
+
+    def test_rotulo_dentro_de_outra_palavra_na_linha_certa_nao_conta(self):
+        sim_nao = {"questions": [{"question": "Faz sentido assim?", "header": "S", "multiSelect": False,
+                                  "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
+        self.assertEqual(self.perguntar(escrito("1. Faz sentido assim?\n- 1a. Simples demais\n- 1b. Não — b"),
+                                        entrada_da_ferramenta=sim_nao), RECUSA)
+
+    def test_opcao_tem_de_estar_na_linha_do_seu_marcador(self):
+        self.assertEqual(self.perguntar(escrito(LISTA.replace("1b. Num ficheiro", "1b. Outro").replace(
+            "2b. Qualquer um", "2b. Qualquer um, Num ficheiro"))), RECUSA)
+
+    def test_transcript_ilegivel_passa(self):
+        self.assertIsNone(self.perguntar(transcript=False))
+        caminho = os.path.join(self.tmp, "nao-existe.jsonl")
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": PERGUNTAS, "transcript_path": caminho}
+        self.assertIsNone(self.correr(entrada))
+        with open(os.path.join(self.tmp, "lixo.jsonl"), "wb") as f:
+            f.write(b"\xff\xfe nada {\n")
+        entrada["transcript_path"] = os.path.join(self.tmp, "lixo.jsonl")
+        self.assertIsNone(self.correr(entrada))
+
+    def test_input_estranho_passa(self):
+        for estranho in ({}, {"questions": "nada"}, {"questions": [None, 3]}, None,
+                         {"questions": [{"question": 7, "options": "x"}]}):
+            self.assertIsNone(self.perguntar(entrada_da_ferramenta=estranho), estranho)
+
+    def test_sub_agente_passa(self):
+        self.assertIsNone(self.perguntar(extra={"agent_id": "a1", "agent_type": "general-purpose"}))
+
+    def test_outras_ferramentas_nao_sao_vistas_por_esta_guarda(self):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano(), skill("metodo:us")),
+                   "tool_name": "Bash", "tool_input": {"command": "ls"}}
+        self.assertIsNone(self.correr(entrada))
+
+
+FECHADO = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file "
+           "edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to "
+           "tell you how to proceed.")
+INTERROMPIDO = {"type": "user", "message": {"role": "user", "content": [
+    {"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+NO_CHAT = ("Método — esta mensagem responde no chat às perguntas do seletor que ficou fechado: "
+           "«1a, 2c» são as opções do seletor; o texto livre vale como «Other».")
+
+
+class RespostaNoChat(Base):
+    """025 US3: fechar o seletor e responder no chat conta como resposta."""
+
+    def fechado(self):
+        return chamada("AskUserQuestion", PERGUNTAS, FECHADO, erro=True)
+
+    def editar(self, *partes):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano("muda o botão"), *partes),
+                   "tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.repo, "src", "a.py")}}
+        saida = self.correr(entrada)
+        return saida and saida["hookSpecificOutput"]["permissionDecision"]
+
+    def mensagem(self, *partes, prompt="1a, 2b"):
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                   "prompt": prompt, "transcript_path": self.transcript(humano(), *partes)}
+        return self.correr(entrada)["hookSpecificOutput"]["additionalContext"]
+
+    # AC1: a guarda da spec 004
+    def test_guarda_passa_com_resposta_no_chat_depois_do_seletor_fechado(self):
+        self.assertIsNone(self.editar(self.fechado(), INTERROMPIDO, humano("1a, 2b")))
+
+    def test_guarda_passa_com_seletor_sem_resultado_e_resposta_no_chat(self):
+        sem_resultado = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "solto", "name": "AskUserQuestion", "input": PERGUNTAS}]}}
+        self.assertIsNone(self.editar(sem_resultado, humano("1b")))
+
+    def test_seletor_fechado_sem_resposta_no_chat_nao_conta(self):
+        self.assertEqual(self.editar(self.fechado()), "deny")
+        shutil.rmtree(os.path.join(self.config, "metodo-estado"))
+        self.assertEqual(self.editar(self.fechado(), INTERROMPIDO), "deny")
+
+    def test_mensagem_antes_do_seletor_nao_conta(self):
+        self.assertEqual(self.editar(humano("antes"), self.fechado()), "deny")
+
+    # AC2 (e AC3, pelo hook): o lembrete na mensagem que responde no chat
+    def test_na_triagem_lembra_a_spec_e_como_ler_a_resposta(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia"), self.fechado(), INTERROMPIDO),
+                         "\n".join((TRIAGEM, RESPOSTAS, NO_CHAT)))
+
+    def test_fora_da_triagem_so_como_ler_a_resposta(self):
+        self.assertEqual(self.mensagem(skill("metodo:us"), self.fechado()), "\n".join((US, NO_CHAT)))
+
+    def test_mensagem_ja_no_transcript_conta_igual(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia"), self.fechado(), humano("1a, 2b")),
+                         "\n".join((TRIAGEM, RESPOSTAS, NO_CHAT)))
+
+    def test_seletor_respondido_nao_junta_nada(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia"), chamada("AskUserQuestion", PERGUNTAS, "1a, 2b")),
+                         TRIAGEM)
+
+    def test_recusado_pelo_hook_e_depois_respondido_nao_junta_nada(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia"),
+                                       chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                       chamada("AskUserQuestion", PERGUNTAS, "1a, 2b")), TRIAGEM)
+
+    def test_recusado_pelo_hook_sem_nova_tentativa_nao_fica_a_espera(self):
+        recusada = chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True)
+        self.assertEqual(self.mensagem(skill("metodo:us"), recusada, prompt="outra coisa"), US)
+        self.assertEqual(self.editar(recusada, humano("outra coisa")), "deny")
+
+    def test_prompt_com_varias_linhas_conta_igual(self):
+        self.assertEqual(self.mensagem(skill("metodo:us"), self.fechado(), humano("1a,\n2b"), prompt="1a,\n 2b"),
+                         "\n".join((US, NO_CHAT)))
+
+    def test_segunda_mensagem_depois_ja_nao_e_resposta(self):
+        self.assertEqual(self.mensagem(skill("metodo:ideia"), self.fechado(), humano("1a, 2b"),
+                                       escrito("Percebi."), prompt="e agora?"), TRIAGEM)
+
+
+TRIAGEM_SEGUIDO = ("Método — 💡 triagem: modo seguido: a seguir, mais perguntas ou a spec em docs/features/ "
+                   "(commit docs:) e logo a implementação nesta sessão, pelo /metodo:us, com uma PR no fim; "
+                   "perguntas a meio continuam a ir a ele.")
+RESPOSTAS_SEGUIDO = ("Método — respostas recebidas, modo seguido: a seguir, mais perguntas ou a spec em "
+                     "docs/features/ (commit docs:) e logo a implementação nesta sessão, pelo /metodo:us, "
+                     "com uma PR no fim; perguntas a meio continuam a ir a ele.")
+PR_DOCS_SEGUIDO = ("Método — 📄 PR docs: modo seguido: a spec está feita; a implementação segue nesta "
+                   "sessão, pelo /metodo:us, e a PR abre-se no fim; perguntas a meio continuam a ir a ele.")
+
+
+def dito(texto):
+    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": texto}]}}
+
+
+class ModoDaSessao(Base):
+    """Spec 042 US3.7: numa sessão seguido, o código depois da spec é o caminho certo."""
+
+    def com_modo(self, *partes, prompt="faz isto", env=None):
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                   "prompt": prompt, "transcript_path": self.transcript(humano(), *partes)}
+        e = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
+        e.pop("METODO_MODO", None)
+        e.update(env or {})
+        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=e,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def depois(self, *partes, env=None):
+        entrada = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": {"questions": []}, "tool_response": {},
+                   "transcript_path": self.transcript(humano(), *partes)}
+        e = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
+        e.pop("METODO_MODO", None)
+        e.update(env or {})
+        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=e,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_seguido_no_transcript_muda_a_triagem(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: seguido")), TRIAGEM_SEGUIDO)
+
+    def test_seguido_muda_o_lembrete_depois_das_respostas(self):
+        self.assertEqual(self.depois(skill("metodo:ideia"), dito("Modo: seguido")), RESPOSTAS_SEGUIDO)
+
+    def test_seguido_muda_a_linha_da_pr_docs(self):
+        self.prs_guardadas({URL.format(7): {"state": "OPEN", "ci_vermelho": False, "deploy_a_correr": False,
+                                            "testar": False, "docs": True}})
+        self.assertEqual(self.com_modo(dito("Modo: seguido"), chamada(
+            "Bash", {"command": "gh pr create --title t --body b"}, URL.format(7))), PR_DOCS_SEGUIDO)
+
+    def test_negrito_e_maiusculas(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("**Modo:** Seguido")), TRIAGEM_SEGUIDO)
+
+    def test_mensagem_dele_conta(self):
+        entrada = self.com_modo(skill("metodo:ideia"), humano("modo: seguido"))
+        self.assertEqual(entrada, TRIAGEM_SEGUIDO)
+
+    def test_ultima_palavra_ganha(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: seguido"), humano("afinal"),
+                                       dito("Modo: ciclo")), TRIAGEM)
+
+    def test_ciclo_depois_de_seguido_nas_respostas(self):
+        self.assertEqual(self.depois(skill("metodo:ideia"), dito("Modo: seguido"), dito("Modo: ciclo")), RESPOSTAS)
+
+    def test_variavel_sem_nada_no_transcript(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), env={"METODO_MODO": "seguido"}), TRIAGEM_SEGUIDO)
+
+    def test_variavel_com_outro_valor_e_ciclo(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), env={"METODO_MODO": "ciclo"}), TRIAGEM)
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), env={"METODO_MODO": "talvez"}), TRIAGEM)
+
+    def test_transcript_ciclo_ganha_a_variavel(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: ciclo"),
+                                       env={"METODO_MODO": "seguido"}), TRIAGEM)
+
+    def test_sem_nada_fica_como_hoje(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia")), TRIAGEM)
+
+    def test_o_prompt_que_chega_conta(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), prompt="Modo: seguido\nfaz a ideia X"),
+                         TRIAGEM_SEGUIDO)
+
+    def test_o_prompt_que_chega_ganha_ao_transcript(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: seguido"), prompt="Modo: ciclo"),
+                         TRIAGEM)
+
+    def test_palavra_inteira(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: seguidor")), TRIAGEM)
+
+    def test_resposta_do_seletor_com_o_rotulo_conta(self):
+        # o fluxo real: ninguém escreve «Modo: seguido»; a resposta vem no tool_result do seletor
+        saida = 'User has answered your questions: "Depois da spec?"="Faço tudo: spec, implementação e PR [seguido]".'
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Pergunto já."),
+                                       chamada("AskUserQuestion", {"questions": []}, saida)), TRIAGEM_SEGUIDO)
+
+    def test_resposta_do_seletor_ciclo_depois_de_seguido(self):
+        a = 'User has answered your questions: "Depois da spec?"="Faço tudo [seguido]".'
+        b = 'User has answered your questions: "Depois da spec?"="Paro e pergunto [ciclo]".'
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), chamada("AskUserQuestion", {"questions": []}, a),
+                                       chamada("AskUserQuestion", {"questions": []}, b)), TRIAGEM)
+
+    def test_sessao_impressa_pelo_guardar_conta(self):
+        saida = "só esta sessão (nada escrito): --sessao modo=seguido"
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), chamada(
+            "Bash", {"command": "escolhas.py guardar modo seguido --so-sessao"}, saida)), TRIAGEM_SEGUIDO)
+
+    def test_sessao_impressa_ultima_palavra(self):
+        self.assertEqual(self.com_modo(
+            skill("metodo:ideia"),
+            chamada("Bash", {"command": "x"}, "só esta sessão (nada escrito): --sessao modo=seguido"),
+            chamada("Bash", {"command": "y"}, "só esta sessão (nada escrito): --sessao modo=ciclo")), TRIAGEM)
+
+    def test_resultado_de_outra_ferramenta_nao_conta(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), chamada(
+            "Read", {"file_path": "x"}, "usa --sessao modo=seguido nas chamadas")), TRIAGEM)
+
+    def test_escolhas_md_do_repo_sem_nada_no_transcript(self):
+        os.makedirs(os.path.join(self.repo, "docs"))
+        with open(os.path.join(self.repo, "docs", "escolhas.md"), "w") as f:
+            f.write("- modo: seguido — 2026-01-01\n")
+        self.assertEqual(self.com_modo(skill("metodo:ideia")), TRIAGEM_SEGUIDO)
+
+    def test_prosa_com_as_duas_opcoes_nao_muda_nada(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: ciclo ou seguido?")), TRIAGEM)
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo: seguido ou ciclo?")), TRIAGEM)
+
+    def test_modo_so_no_inicio_da_linha(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("no que toca ao modo: seguido é melhor")),
+                         TRIAGEM)
+
+    def test_valor_noutra_linha_nao_casa(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("o modo:\nseguido")), TRIAGEM)
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("Modo:\nseguido")), TRIAGEM)
+
+    def test_item_de_lista_com_negrito_conta(self):
+        self.assertEqual(self.com_modo(skill("metodo:ideia"), dito("- **Modo:** seguido, da sessão")),
+                         TRIAGEM_SEGUIDO)
+
+    def test_resposta_no_chat_em_seguido(self):
+        saida = self.com_modo(skill("metodo:ideia"), dito("Modo: seguido"),
+                              chamada("AskUserQuestion", {"questions": []}, "fechado", erro=True),
+                              prompt="1a")
+        self.assertIn(RESPOSTAS_SEGUIDO, saida)
+
+    def test_guarda_deixa_o_codigo_passar_em_seguido_com_perguntas_respondidas(self):
+        entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
+                   "transcript_path": self.transcript(humano("Modo: seguido"), dito("Modo: seguido"),
+                                                      chamada("AskUserQuestion", {"questions": []}, "1a")),
+                   "tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.repo, "src", "a.py")}}
+        self.assertIsNone(self.correr(entrada))
+
+
+class LigadoNoHooksJson(unittest.TestCase):
+    """O que liga o script às sessões: sem isto, nenhum teste acima dava pela falta."""
+
+    def entradas(self, evento):
+        with open(os.path.join(AQUI, "hooks.json")) as f:
+            grupos = json.load(f)["hooks"][evento]
+        return [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in grupos]
+
+    def test_us2_a_cada_mensagem(self):
+        self.assertTrue(any(any("seguir-o-metodo.py" in c for c in cs)
+                            for _, cs in self.entradas("UserPromptSubmit")))
+
+    def test_us3_askuserquestion_numa_entrada_propria(self):
+        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+                      self.entradas("PostToolUse"))
+
+    def test_us4_edicoes(self):
+        self.assertIn(("Edit|Write|MultiEdit|NotebookEdit",
+                       ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+                      self.entradas("PreToolUse"))
+
+    def test_025_us2_askuserquestion_antes_de_abrir(self):
+        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+                      self.entradas("PreToolUse"))
+
+
+if __name__ == "__main__":
+    unittest.main()
