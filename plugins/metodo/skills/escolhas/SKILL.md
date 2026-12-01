@@ -54,8 +54,10 @@ repo e o global pela API do GitHub, não esta CLI) e a guarda da 026.
 **Ronda**: `ronda` (`perguntar` | `nao` | `sim`) diz se cada spec nova fica
 autorizada para a ronda noturna. `nao` e `sim` calam a pergunta da skill
 `ideia` (escreve `**Ronda:** não.` ou `**Ronda:** sim.`); `perguntar`, ou sem
-valor, mantém a pergunta em cada spec. O lançador lê-a e passa-a às sessões
-que lança (`Ronda: <valor>` no prompt).
+valor, mantém a pergunta em cada spec. **Não se guarda no global** (decisão
+dele, 2026-12-01): o lançador pergunta-a, com o modo e o merge, uma vez em cada
+lançamento e passa-a às sessões que lança (`Ronda: <valor>` no prompt); numa
+sessão aberta à mão, a skill `ideia` pergunta.
 
 **Modelo da implementação** (spec 038 US7): `escolhas.py guarda-modelo` é o
 que a guarda da spec 026 consulta antes de negar código escrito fora do
@@ -67,6 +69,14 @@ guarda ativa, e **só o 4 a desliga**. Imprime a linha que a sessão diz
 variável, o repo e o global (o prompt da sessão não chega a um hook): um
 «esta sessão: o da conversa» vale para as skills (`/metodo:us`), não para a
 guarda. Para a guarda, usa-se a variável ou o repo.
+
+**Modo, merge e ronda** (decisão dele, 2026-12-01): o `escolhas.md` global
+**não guarda** valores de `modo`, `merge` nem `ronda` — nada fica decidido para
+sempre. O `/metodo:lancador` pergunta-os, em branco, uma só vez por lançamento,
+e as sessões lançadas recebem-nos no prompt (nível «sessão») e nunca os
+perguntam. Numa sessão aberta à mão, o «Perguntar» abaixo vale como antes.
+Quem os quiser fixos pode guardá-los no repo (`--repo`) ou em variável, mas o
+lançador não os lê como sugestão.
 
 ## Perguntar (só quando não há valor)
 

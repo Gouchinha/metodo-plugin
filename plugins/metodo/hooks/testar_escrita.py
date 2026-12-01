@@ -38,6 +38,12 @@ class GuiaDeEscrita(unittest.TestCase):
                       "linguagem de negócio", "sem fecho de cortesia"):
             self.assertIn(regra, texto)
 
+    def test_a_regra_do_portugues_de_portugal(self):
+        texto = ler(GUIA)
+        self.assertIn("português de Portugal", texto)
+        self.assertIn("inglês", texto)
+        self.assertLessEqual(len(ler(GUIA).splitlines()), 30)
+
     def test_titulos_em_negrito_curto_sem_cabecalhos_nem_emoji(self):
         texto = ler(GUIA)
         for titulo in ("**Feito**", "**Espera por ti**", "**A seguir**"):

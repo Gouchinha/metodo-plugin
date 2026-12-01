@@ -13,6 +13,11 @@ um `--amend` que não mudam o código não obrigarem a verificar outra vez.
 O comando de verificação é o que o repo já tem: o script `verificar:local` do
 `package.json`, senão `scripts/verificar.sh`, senão `npm run ci`.
 
+Na nuvem (`CLAUDE_CODE_REMOTE=true`) o contentor pode não correr a suite inteira (base de
+dados, locale): se o `CLAUDE.md` ou o `AGENTS.md` do repo tiver uma linha
+`Verificação na nuvem: <comando>`, é esse o comando que a mensagem sugere (pela fila), e a mensagem
+acrescenta que a CI do GitHub é o árbitro do resto. O marcador da árvore verificada não muda.
+
 Deixa passar: um push só de docs, um push para a `main`, um push num repo sem
 comando de verificação (avisa uma vez), e `--no-verify` ou
 `METODO_PUSH_SEM_VERIFICAR=1` (a mensagem pede à sessão que o diga ao utilizador).
@@ -130,7 +135,38 @@ def comando_de_verificacao(raiz):
     return None
 
 
-def mensagem(comando):
+LINHA_DA_NUVEM = re.compile(r"^[ \t>*_-]*Verificação na nuvem[*_]*\s*:[*_]*\s*(.+?)\s*$", re.MULTILINE)
+
+
+def na_nuvem():
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+
+
+def verificacao_da_nuvem(raiz):
+    """O comando da linha `Verificação na nuvem: <comando>` do CLAUDE.md ou do AGENTS.md do repo."""
+    for nome in ("CLAUDE.md", "AGENTS.md"):
+        try:
+            with open(os.path.join(raiz, nome), encoding="utf-8") as f:
+                achado = LINHA_DA_NUVEM.search(f.read())
+        except (OSError, ValueError):
+            continue
+        if achado:
+            comando = achado.group(1).strip()
+            if len(comando) > 2 and comando[0] == comando[-1] == "`":
+                comando = comando[1:-1].strip()
+            if comando:
+                return comando
+    return None
+
+
+FRASE_DA_NUVEM = (
+    "Se a suite completa não corre neste contentor por causa do ambiente (base de dados, locale), não a "
+    "repitas: corre pela fila o lint, os tipos e os testes do que mexeste, e deixa a CI do GitHub ser o árbitro."
+)
+
+
+def mensagem(comando, nuvem=False):
+    extra = f"\n\n{FRASE_DA_NUVEM}" if nuvem else ""
     return (
         "Este push leva código cuja árvore ainda não passou a verificação local — cada push numa PR "
         "repete a CI inteira. Corre a verificação do repo pela fila da máquina e volta a fazer o push:\n\n"
@@ -138,6 +174,7 @@ def mensagem(comando):
         "Junta as correções num só push (um push por US, não um por commit). Se for mesmo preciso "
         "empurrar sem verificar (`--no-verify` ou `METODO_PUSH_SEM_VERIFICAR=1`), diz ao utilizador "
         "que o fizeste e porquê."
+        f"{extra}"
     )
 
 
@@ -179,7 +216,10 @@ def main():
             verificada = []
         if arvore and arvore in verificada:
             continue
-        print(mensagem(verificar), file=sys.stderr)
+        nuvem = na_nuvem()
+        if nuvem:
+            verificar = verificacao_da_nuvem(raiz) or verificar
+        print(mensagem(verificar, nuvem), file=sys.stderr)
         return 2
     return 0
 

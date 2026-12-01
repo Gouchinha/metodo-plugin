@@ -86,6 +86,17 @@ item → sessão faz-se só pela branch e pela PR (acima).
   do `EM-CURSO.md` ou do `ideias.md`; ou pela branch/PR. Só se liga com certeza — item sem sessão que se
   reconheça fica `(sem sessão)`; nunca se liga um item por palpite.
 
+- **O que espera por ele, sessão a sessão** (decisão dele, 2026-12-01: as
+  perguntas ficam no chat de cada sessão, e o lançador faz de índice). Das
+  mesmas filhas lê-se o `post_turn_summary` e o `needs_action` (com o
+  `status_bucket`: `blocked`, `review_ready`), **sem ler transcripts
+  inteiros**, e fica uma linha por sessão que o espera, pelo NOME dela e com o
+  quê: `«Listas como rotinas»: 2 perguntas sobre os campos «antiga»`; uma sessão
+  em `seguido` que parou na spec por falta de respostas dele diz-o
+  (`«Lembretes»: spec entregue, parou nas decisões provisórias`); um lote com a
+  PR aberta e a CI verde é `Lote A: fundir a #526`. Esta skill só lê: não
+  responde pelas sessões nem lhes passa decisões que ele não deu no chat.
+
 **Não apagar nem reescrever nada.** Arrumar o quadro é do `/metodo:fecho` (ou
 dele, se pedir aqui a seguir). Esta skill só lê.
 
@@ -94,6 +105,10 @@ dele, se pedir aqui a seguir). Esta skill só lê.
 Uma feature citada pelo número leva também o nome e a sessão que a tem
 (`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
 do hook de arranque, spec 016.
+
+Num lançador, **primeiro de tudo** vem a secção **À tua espera**: uma linha por
+sessão lançada que espera por ele, pelo nome e com o quê (acima), e uma por
+lote. É o índice: as perguntas em si estão no chat de cada sessão.
 
 Curto, para ler no telemóvel, por esta ordem:
 

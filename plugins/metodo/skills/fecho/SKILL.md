@@ -323,7 +323,11 @@ a tag `lancado-por:<id desta sessão>`. De cada uma levanta-se, para a secção 
 o nome com estado, o `status_bucket` (`get_session`), as PRs abertas e
 integradas (`gh pr list`; num lançador de nuvem, onde `gh pr` é recusado,
 `gh api repos/<dono>/<repo>/pulls`), o que já saiu do quadro (`docs/EM-CURSO.md`,
-`docs/ideias.md`) e o que ficou por acabar. Sessões ainda a trabalhar **não
+`docs/ideias.md`) e o que ficou por acabar. A secção abre com **«À tua
+espera»**, como no `/metodo:pendentes`: uma linha por sessão que espera por ele,
+pelo nome e com o quê, e uma por lote por fundir (`Lote A: fundir a #526`). Uma
+sessão de um lote não tem PR própria (entregou a branch ao lançador): o que
+conta é a PR do lote. Sessões ainda a trabalhar **não
 impedem** de arquivar: informam, e a decisão é dele. O lançador não tem
 worktree nem trabalho próprio, por isso costuma ser só esta secção.
 

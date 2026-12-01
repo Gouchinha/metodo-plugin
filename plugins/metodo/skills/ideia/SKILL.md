@@ -71,7 +71,10 @@ da spec e a escrita da spec valem nos dois regimes.
    assenta em código de uma spec ainda por implementar, ou de uma PR aberta,
    propõe-se essa dependência e ele confirma. Sem nada disso, é «nenhuma».
    **Modo e merge** (spec 042): na pasta desta skill, `../../escolhas.py faltam
-   modo merge` diz o que não tem valor.
+   modo merge` diz o que não tem valor. Nada fica decidido para sempre (decisão
+   dele, 2026-12-01): o global não guarda `modo`, `merge` nem `ronda`; escolhem-se
+   uma vez no `/metodo:lancador`, em cada lançamento. Numa sessão **aberta à
+   mão**, sem a linha `Modo: …` no prompt, pergunta-se uma vez, como abaixo.
    - Faltam: as duas perguntas vão na **primeira ronda** de perguntas sobre a
      ideia, em escolha múltipla, **no fim da ronda**. Escrevem-se no chat antes
      do seletor (spec 025; ver «Perguntas a ele» no `/metodo:pr`):
@@ -94,10 +97,12 @@ da spec e a escrita da spec valem nos dois regimes.
      dele, para esta sessão, e a sessão volta a dizer a linha «Modo: …».
    - Uma sessão lançada com o modo no prompt («Modo: seguido · Merge:
      automático · Ronda: não», vindo do `/metodo:lancador`, que o leva em
-     todas as sessões) não pergunta: é o nível sessão. Com `Modo: seguido`
-     segue a secção «Modo seguido»; com `Modo: ciclo` **não oferece o seguido
-     nem pergunta o merge**: para na spec. Só uma chave que a linha não traz
-     (sem valor em lado nenhum) se pergunta.
+     todas as sessões) não pergunta: é o nível sessão, escolhido por ele uma
+     vez no lançamento, e **nunca** se volta a perguntar o modo, o merge nem a
+     ronda. Com `Modo: seguido` segue a secção «Modo seguido» (e a condição
+     dela); com `Modo: ciclo` **não oferece o seguido nem pergunta o merge**:
+     para na spec. Só uma chave que a linha não traz (sem valor em lado nenhum)
+     se pergunta.
 3. Se a feature já tem "Ideias para complementar", perguntar por cada uma que
    toque no que se está a fazer: (a) entra já como User Story, (b) fica para
    depois (mantém-se na lista), ou (c) descarta-se.
@@ -141,7 +146,13 @@ Com `modo: seguido`, os passos depois da spec são os da secção «Modo seguido
 
 ### Modo seguido
 
-Com `modo: seguido`, a sessão vai da resposta à PR, sem parar na spec.
+Com `modo: seguido`, a sessão vai da resposta à entrega, sem parar na spec,
+**mas só se as perguntas sobre a ideia foram respondidas POR ELE** (decisão dele,
+2026-12-01). Se a sessão avançou com opções recomendadas sem resposta dele
+(decisões provisórias; acontece quando ele não está), **pára na spec**: entrega a
+spec (a PR de docs, ou o lote do `/metodo:lancador`), lista as «Decisões
+provisórias, a rever por ti» e diz que implementa quando ele as confirmar. O
+lançador sabe-o e di-lo no resumo.
 
 1. A spec escreve-se como acima (passos 4 a 8) e vai no seu commit `docs:`,
    na branch da sessão. Não há PR de docs à parte.
@@ -159,11 +170,17 @@ Com `modo: seguido`, a sessão vai da resposta à PR, sem parar na spec.
 5. Uma US que não dá para fazer nesta sessão (outro repo, uma ação dele, o
    servidor numa sessão na nuvem) fica por fazer. A PR diz qual e porquê, e a
    linha da spec entra no quadro só com essa.
-6. Antes da PR, corre o `/metodo:pr` inteiro. Abre-se **uma** PR, com o
-   título da feature, a descrição normal do `/metodo:pr` e a linha «Merge»
-   do `/metodo:pr`.
+6. Antes da entrega, corre o `/metodo:pr` inteiro. **Entrega:** numa sessão
+   lançada com lote (`--lote` no prompt, `pr: unica`) a sessão **não abre PR**:
+   um push da branch e o resumo ao lançador, como o `/metodo:pr` diz («Sessão
+   de um lote»). Fora de lote abre-se **uma** PR, com o título da feature, a
+   descrição normal do `/metodo:pr` e a linha «Merge» do `/metodo:pr`.
 
-Com `modo: ciclo` (ou sem valor), a sessão para depois da spec, como sempre.
+Com `modo: ciclo` (ou sem valor), a sessão para depois da spec, como sempre. A
+spec sai numa PR de docs; numa sessão lançada **com lote** (`--lote` no prompt),
+a branch entrega-se ao lançador em vez de abrir PR própria (`/metodo:pr`, «Sessão
+de um lote»), salvo se o lançador não a pôs em lote (só ideias em `ciclo`, sem
+código para juntar: aí a PR de docs é a entrega).
 
 ### "Ideias para complementar" nunca fica vazia
 

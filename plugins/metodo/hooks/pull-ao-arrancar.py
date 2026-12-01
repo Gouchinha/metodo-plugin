@@ -37,6 +37,12 @@ existe. Por isso, ao abrir (ou retomar, ou /clear):
   sessão, para as respostas serem curtas e por secções sem depender do
   CLAUDE.md de cada repo.
 
+- A cópia do plugin da nuvem (/opt/claude-kit, ou METODO_PLUGIN_CLONE), se for um
+  clone git: `git pull --ff-only` em silêncio, com timeout curto, para as skills
+  e os scripts novos chegarem às sessões entre duas imagens do ambiente. Se a
+  versão do plugin.json mudou com o pull, diz-se; os hooks novos (hooks.json)
+  só entram numa sessão nova. Se a pasta veio por tarball (sem .git), não faz nada.
+
 O resumo vai ao Claude em additionalContext. Falhar nunca trava o arranque.
 
 Testes: testar_pull_ao_arrancar.py, ao lado deste ficheiro.
@@ -53,6 +59,7 @@ FONTES = ("startup", "resume", "clear")
 EM_DIA = "em dia com o remoto"
 SEM_FETCH = "fetch falhou (sem rede ou sem credenciais); não puxei nada — confirmar à mão antes de começar"
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+CLONE_DA_NUVEM = "/opt/claude-kit"
 
 
 def git(cwd, *args, timeout=10):
@@ -339,6 +346,25 @@ def linhas_da_versao(cwd):
     return linhas
 
 
+def atualizar_clone_da_nuvem():
+    """Puxa a cópia do plugin da nuvem e diz a versão nova, se o pull a mudou. Em silêncio: sem clone
+    git (tarball, ou nem existe), sem rede ou com o pull recusado, devolve None e não escreve nada."""
+    clone = os.environ.get("METODO_PLUGIN_CLONE") or CLONE_DA_NUVEM
+    if not os.path.exists(os.path.join(clone, ".git")):
+        return None
+    ficheiro = os.path.join(clone, "plugins", "metodo", ".claude-plugin", "plugin.json")
+    antes = versao_de(ler_json(ficheiro))
+    try:
+        ok, _ = git(clone, "pull", "--ff-only", "-q", timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    depois = versao_de(ler_json(ficheiro))
+    if not ok or not depois or depois == antes:
+        return None
+    return (f"Plugin metodo atualizado para {texto_versao(depois)} nesta sessão: as skills e os scripts já são "
+            "os novos; os hooks novos só entram numa sessão nova.")
+
+
 REGRA_DAS_FEATURES = (
     "Features no chat (spec 016): ao mencionar uma feature pelo número, diga também o nome e a sessão "
     "que a tem: `015 — versão do plugin no arranque (SKILL 2)`, só na primeira menção da resposta; "
@@ -408,7 +434,10 @@ def main():
         with ThreadPoolExecutor(max_workers=8) as pool:
             grupos = pool.map(lambda grupo: atualizar_grupo(grupo, ja_tratados), por_repo(filhos))
         linhas = [linha for grupo in grupos for linha in grupo]
+    atualizado = atualizar_clone_da_nuvem()
     partes = linhas_da_versao(cwd)
+    if atualizado:
+        partes.append(atualizado)
     if ok and (ronda := linhas_da_ronda(topo)):
         partes.append("Ronda noturna: diz estas linhas ao utilizador, na primeira resposta da sessão.\n"
                       + "\n".join(ronda))

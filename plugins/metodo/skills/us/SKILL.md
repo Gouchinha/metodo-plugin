@@ -170,13 +170,22 @@ algumas de cada vez. A partir da pasta desta skill, o prefixo é
 - **Sem ele**, como até aqui: `fila.sh npm run ci` (ou o `scripts/verificar.sh`
   do repo). É o mesmo que o CI corre, pela mesma ordem; só `check` + `test`
   deixa passar o que só rebenta no `build`.
-- **Numa sessão de nuvem** o CPU é da sessão: antes do push, junta a
-  `origin/main` e corre a verificação **completa** (`npm run ci`, ou o
-  `scripts/verificar.sh`), não o `verificar:local` — pelo `fila.sh` na mesma,
-  para ficar o marcador do guarda do push. A CI é só a confirmação.
+- **Numa sessão de nuvem** a regra está escrita, não é um recado: antes do
+  push, junta a `origin/main` e corre pela fila (`fila.sh`, para ficar o
+  marcador do guarda do push) o comando que o repo declara no `CLAUDE.md` (ou
+  `AGENTS.md`) na linha `Verificação na nuvem: <comando>`. **Sem essa linha, ou
+  se a suite completa não corre no contentor por causa do AMBIENTE (base de
+  dados, locale, binários) e não do código**, não a repitas em ciclo: corre pela
+  fila o lint, os tipos e os testes do que mexeste, faz o push, e a CI do GitHub
+  é o árbitro. No máximo duas tentativas da suite completa; a descrição da PR
+  (ou o resumo para o lote) diz o que não correu localmente e porquê.
+  **Nunca mais de uma US por empurrar**: o contentor é efémero, por isso, depois
+  de cada US verificada, push.
 
 Depois, `/metodo:pr`. Os commits ficam locais até a US estar verde: a branch
-sobe num só push por US (cada push numa PR aberta repete a CI).
+sobe num só push por US (cada push numa PR aberta repete a CI). Numa sessão
+lançada com lote (`pr: unica`), o push é o fim: não há PR, e o resumo vai ao
+lançador (`/metodo:pr`, «Sessão de um lote»).
 
 ### Só se afirma o que se viu
 

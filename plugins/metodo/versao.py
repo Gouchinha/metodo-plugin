@@ -34,6 +34,10 @@ indentação, a ordem e o resto do texto (a troca é textual). É idempotente: s
 versão do HEAD já é maior do que a da base, não faz nada e di-lo (e, se os
 commits pedirem mais do que a versão que lá está, avisa, sem mexer).
 
+Quando sobe, `subir` acerta também a linha `# Versão do plugin nesta imagem: X.Y.Z` de
+`scripts/nuvem-setup.sh` (se o ficheiro e a linha existirem) e di-lo: é essa linha que, ao mudar no
+setup script do ambiente de nuvem, obriga a refazer a imagem com o plugin novo.
+
 `--base` é por omissão `origin/main`. `pasta` é a raiz do repo (por omissão, a
 pasta atual).
 
@@ -210,6 +214,28 @@ def escrever(pasta, ficheiro, novo):
     return resultado != texto
 
 
+SETUP_NUVEM = os.path.join("scripts", "nuvem-setup.sh")
+LINHA_DA_IMAGEM = re.compile(r"^(# Versão do plugin nesta imagem: )\d+\.\d+\.\d+", re.MULTILINE)
+
+
+def acertar_setup_da_nuvem(pasta, novo):
+    """Põe `novo` na linha da versão de scripts/nuvem-setup.sh. True se mudou o ficheiro, None se não
+    há ficheiro ou linha (nada a fazer)."""
+    caminho = os.path.join(pasta, SETUP_NUVEM)
+    if not os.path.isfile(caminho):
+        return None
+    with open(caminho, encoding="utf-8", newline="") as f:
+        texto = f.read()
+    if not LINHA_DA_IMAGEM.search(texto):
+        return None
+    resultado = LINHA_DA_IMAGEM.sub(lambda m: m.group(1) + novo, texto, count=1)
+    if resultado == texto:
+        return False
+    with open(caminho, "w", encoding="utf-8", newline="") as f:
+        f.write(resultado)
+    return True
+
+
 def cmd_atual(a):
     pasta = a.pasta
     print(versao_de(pasta, ficheiros_de_versao(pasta)))
@@ -234,8 +260,14 @@ def cmd_subir(a):
     if ficheiros == ["package.json"] and os.path.exists(lock):
         todos.append("package-lock.json")
     tocados = [f for f in todos if escrever(pasta, f, proxima)]
+    imagem = acertar_setup_da_nuvem(pasta, proxima)
+    if imagem:
+        tocados.append(SETUP_NUVEM)
     print(f"{da_base} → {proxima} ({motivo}); escrevi {', '.join(tocados) or 'nada'}. Sem commit e sem tag: "
           f"o commit é `chore: versão {proxima}`.")
+    if imagem:
+        print(f"{SETUP_NUVEM}: a linha «Versão do plugin nesta imagem» passou a {proxima}; depois do merge, "
+              "colar o ficheiro no setup script do ambiente de nuvem refaz a imagem.")
     return 0
 
 

@@ -57,8 +57,9 @@ class Repo(unittest.TestCase):
 
     def hook(self, comando="git push -u origin feature", env=None, tool="Bash"):
         entrada = {"tool_name": tool, "tool_input": {"command": comando}, "cwd": self.repo}
+        base = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_REMOTE"}  # nunca herdar a nuvem a sério
         return subprocess.run(["python3", HOOK], input=json.dumps(entrada), capture_output=True,
-                              text=True, env=dict(os.environ, **GIT_ENV, **(env or {})))
+                              text=True, env=dict(base, **GIT_ENV, **(env or {})))
 
     def verificar_pela_fila(self, *comando):
         env = dict(os.environ, **GIT_ENV, METODO_FILA_DIR=self.tmp, METODO_VAGAS="2")
@@ -183,6 +184,63 @@ class Guarda(Repo):
         entrada = {"tool_name": "Bash", "tool_input": {"command": "git push origin outra"}, "cwd": wt}
         r = subprocess.run(["python3", HOOK], input=json.dumps(entrada), capture_output=True, text=True)
         self.assertEqual(r.returncode, 2, "o marcador da pasta principal não vale para o worktree")
+
+
+class NaNuvem(Repo):
+    """Na nuvem a mensagem sugere a `Verificação na nuvem:` do repo e diz que a CI é o árbitro."""
+
+    NUVEM = {"CLAUDE_CODE_REMOTE": "true"}
+
+    def setUp(self):
+        super().setUp()
+        self.commit("src/a.py", "a = 2\n")
+
+    def instrucoes(self, nome, texto):
+        self.escrever(nome, texto)
+
+    def test_com_a_linha_no_claude_md_sugere_esse_comando_pela_fila(self):
+        self.instrucoes("CLAUDE.md", "# Repo\n\nVerificação na nuvem: npm run lint && npm run check\n")
+        r = self.hook(env=self.NUVEM)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(f"{FILA} npm run lint && npm run check", r.stderr)
+        self.assertNotIn(f"{FILA} scripts/verificar.sh", r.stderr)
+        self.assertIn("a CI do GitHub ser o árbitro", r.stderr)
+        self.assertIn("não a repitas", r.stderr)
+
+    def test_a_linha_pode_estar_no_agents_md_e_com_crases_ou_negrito(self):
+        self.instrucoes("AGENTS.md", "- **Verificação na nuvem:** `npm run check`\n")
+        r = self.hook(env=self.NUVEM)
+        self.assertIn(f"{FILA} npm run check\n", r.stderr)
+
+    def test_o_claude_md_ganha_ao_agents_md(self):
+        self.instrucoes("CLAUDE.md", "Verificação na nuvem: a\n")
+        self.instrucoes("AGENTS.md", "Verificação na nuvem: b\n")
+        self.assertIn(f"{FILA} a\n", self.hook(env=self.NUVEM).stderr)
+
+    def test_sem_a_linha_sugere_o_de_sempre_mas_com_a_frase_da_nuvem(self):
+        self.instrucoes("CLAUDE.md", "# Repo\nsem nada\n")
+        r = self.hook(env=self.NUVEM)
+        self.assertIn(f"{FILA} scripts/verificar.sh", r.stderr)
+        self.assertIn("a CI do GitHub ser o árbitro", r.stderr)
+
+    def test_fora_da_nuvem_a_linha_nao_conta_nem_a_frase_sai(self):
+        self.instrucoes("CLAUDE.md", "Verificação na nuvem: npm run check\n")
+        for env in ({}, {"CLAUDE_CODE_REMOTE": "false"}, {"CLAUDE_CODE_REMOTE": ""}):
+            r = self.hook(env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn(f"{FILA} scripts/verificar.sh", r.stderr)
+            self.assertNotIn("árbitro", r.stderr)
+
+    def test_a_regra_do_marcador_nao_muda_na_nuvem(self):
+        self.commit("CLAUDE.md", "Verificação na nuvem: true\n")  # a fila só marca com a árvore limpa
+        self.assertEqual(self.hook(env=self.NUVEM).returncode, 2)
+        self.assertEqual(self.verificar_pela_fila("true").returncode, 0)  # a fila marca a árvore
+        self.assertEqual(self.hook(env=self.NUVEM).returncode, 0)
+
+    def test_um_push_so_de_docs_passa_na_nuvem(self):
+        git(self.repo, "reset", "-q", "--hard", "origin/main")
+        self.commit("docs/b.md", "b\n")
+        self.assertEqual(self.hook(env=self.NUVEM).returncode, 0)
 
 
 class Marcador(Repo):

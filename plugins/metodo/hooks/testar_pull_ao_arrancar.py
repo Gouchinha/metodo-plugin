@@ -10,9 +10,11 @@ import tempfile
 import unittest
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pull-ao-arrancar.py")
+SEM_CLONE = "/nao/existe/claude-kit"  # nunca o /opt/claude-kit a sério
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+    "METODO_PLUGIN_CLONE": SEM_CLONE,
 }
 
 
@@ -654,6 +656,96 @@ class VersaoDoPlugin(unittest.TestCase):
         texto = self.correr()
         self.assertIn("Features no chat", texto)
         self.assertNotIn("Plugin metodo", texto)
+
+
+class CloneDaNuvem(unittest.TestCase):
+    """A cópia do plugin da nuvem (/opt/claude-kit) puxa-se ao arrancar e diz a versão nova."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home = os.path.join(self.tmp, "home")
+        self.projeto = os.path.join(self.tmp, "repos", "app")
+        os.makedirs(self.home)
+        os.makedirs(self.projeto)
+        self.remoto = os.path.join(self.tmp, "plugin.git")
+        git(self.tmp, "init", "-q", "--bare", "-b", "main", self.remoto)
+        self.clone = os.path.join(self.tmp, "opt", "claude-kit")
+        self.outro = os.path.join(self.tmp, "outro")
+        os.makedirs(os.path.dirname(self.clone))
+        git(self.tmp, "clone", "-q", self.remoto, self.outro)
+        self.versao(self.outro, "0.30.0")
+        git(self.outro, "push", "-q", "origin", "HEAD:main")
+        git(self.tmp, "clone", "-q", self.remoto, self.clone)
+
+    def versao(self, pasta, versao):
+        caminho = os.path.join(pasta, "plugins", "metodo", ".claude-plugin")
+        os.makedirs(caminho, exist_ok=True)
+        with open(os.path.join(caminho, "plugin.json"), "w") as f:
+            json.dump({"name": "metodo", "version": versao}, f)
+        git(pasta, "add", "-A")
+        git(pasta, "commit", "-q", "-m", f"plugin {versao}")
+
+    def publica(self, versao):
+        git(self.outro, "pull", "-q", "--ff-only", "origin", "main")
+        self.versao(self.outro, versao)
+        git(self.outro, "push", "-q", "origin", "HEAD:main")
+
+    def correr(self, clone=None):
+        entrada = {"hook_event_name": "SessionStart", "source": "startup", "cwd": self.projeto}
+        env = dict(os.environ, **dict(GIT_ENV, METODO_PLUGIN_CLONE=clone or self.clone), HOME=self.home)
+        r = subprocess.run(["python3", HOOK], input=json.dumps(entrada), capture_output=True,
+                           text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "", "o pull da cópia nunca escreve erro")
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_versao_nova_no_remoto_puxa_e_diz_a_versao(self):
+        self.publica("0.31.0")
+        texto = self.correr()
+        self.assertIn("Plugin metodo atualizado para 0.31.0 nesta sessão", texto)
+        self.assertIn("hooks novos só entram numa sessão nova", texto)
+        self.assertIn("0.31.0", ler_versao(self.clone))
+
+    def test_sem_novidades_nao_diz_nada(self):
+        self.assertNotIn("atualizado para", self.correr())
+
+    def test_commit_novo_sem_mudar_a_versao_puxa_mas_nao_diz_nada(self):
+        git(self.outro, "pull", "-q", "--ff-only", "origin", "main")
+        with open(os.path.join(self.outro, "plugins", "metodo", "x.txt"), "w") as f:
+            f.write("x")
+        git(self.outro, "add", "-A")
+        git(self.outro, "commit", "-q", "-m", "x")
+        git(self.outro, "push", "-q", "origin", "HEAD:main")
+        self.assertNotIn("atualizado para", self.correr())
+        self.assertTrue(os.path.exists(os.path.join(self.clone, "plugins", "metodo", "x.txt")))
+
+    def test_sem_git_e_tarball_e_nao_faz_nada(self):
+        tarball = os.path.join(self.tmp, "tarball")
+        shutil.copytree(self.clone, tarball, ignore=shutil.ignore_patterns(".git"))
+        self.publica("0.31.0")
+        self.assertNotIn("atualizado para", self.correr(clone=tarball))
+        self.assertIn("0.30.0", ler_versao(tarball))
+
+    def test_pasta_que_nao_existe_nao_faz_nada(self):
+        self.assertNotIn("atualizado para", self.correr(clone=os.path.join(self.tmp, "nada")))
+
+    def test_remoto_que_desapareceu_cala_se(self):
+        shutil.rmtree(self.remoto)
+        texto = self.correr()
+        self.assertNotIn("atualizado para", texto)
+        self.assertIn("Features no chat", texto)  # o resto do arranque segue
+
+    def test_historia_divergente_nao_faz_merge_nem_diz_nada(self):
+        self.versao(self.clone, "0.30.1")  # commit local que o remoto não tem
+        self.publica("0.31.0")
+        self.assertNotIn("atualizado para", self.correr())
+        self.assertIn("0.30.1", ler_versao(self.clone))
+
+
+def ler_versao(clone):
+    with open(os.path.join(clone, "plugins", "metodo", ".claude-plugin", "plugin.json")) as f:
+        return json.load(f)["version"]
 
 
 class RondaNoArranque(unittest.TestCase):

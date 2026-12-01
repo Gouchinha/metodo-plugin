@@ -6,6 +6,7 @@ Maneira de escrever (spec 031). Vale para o que escreves no chat para ele, que l
 4. **Sem narrar o caminho.** Não digas o que leste nem os passos que correram bem; diz o que mudou e o que falhou.
 5. **Linguagem de negócio.** Nomes de ficheiros, comandos e hashes só quando ele precisa de os abrir ou correr.
 6. **Sem fecho de cortesia.** Não repitas no fim o que já está acima, nem ofereças ajuda genérica.
+7. **Sempre em português de Portugal.** Também depois de leres erros, logs ou texto em inglês: responde em português e cita o inglês só quando é a mensagem exata que ele precisa de ver.
 
 Molde de uma resposta: 1.ª linha com o resultado (`US2 feita, CI verde`); **Espera por ti** com o que ele decide ou faz, e o link; **A seguir** com o próximo passo, numa linha. Até 10 linhas, fora as listas que ele tem de percorrer.
 

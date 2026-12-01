@@ -51,6 +51,26 @@ Depois do merge, só fica: **confirmar que o job `tag` ficou verde e que a tag
 apareceu** (`git ls-remote --tags origin`), o estado do deploy, e o que testar
 (passos 6 e 7, abaixo).
 
+### No claude-kit: a versão nova chega à nuvem com a imagem
+
+Só no claude-kit. As sessões de nuvem instalam o plugin a partir de `/opt/claude-kit`
+(a cópia pública `Gouchinha/metodo-plugin`, que a CI atualiza a cada versão), mas o ambiente
+`nuvem` guarda a imagem já preparada: uma versão nova só entra quando o setup script do ambiente
+muda. Por isso, **depois do merge** de uma versão (e do job `publicar` verde):
+
+1. O `versao.py subir` já acertou, na própria PR, a linha `# Versão do plugin nesta imagem: X.Y.Z`
+   do `scripts/nuvem-setup.sh`. Confirmar que o `scripts/nuvem-setup.sh` da `main` a tem com a versão nova.
+2. **Colar o `scripts/nuvem-setup.sh` inteiro no setup script do ambiente `nuvem`** com
+   `update_environment` (`setup_script`, `script_change: "replaces the existing setup script"`; ver
+   primeiro com `get_environment`). Pede a aprovação dele: é o que refaz a imagem. Diz-lho numa linha
+   (`Preciso da tua aprovação para refazer a imagem da nuvem com a 0.42.0`).
+3. Sem este passo, as sessões lançadas continuam a receber as skills e os scripts novos, porque o hook
+   de arranque faz `git pull` da cópia em `/opt/claude-kit`, mas **não os hooks novos** (`hooks.json`),
+   que só mudam com a imagem. Uma sessão a correr diz-o: «Plugin metodo atualizado para X.Y.Z nesta
+   sessão: … os hooks novos só entram numa sessão nova».
+
+Fora do claude-kit, ou numa sessão sem `update_environment`, deixar este passo nas «Espera por ti».
+
 ## Repo ainda não convertido: o fluxo antigo
 
 Os managers ainda têm o fluxo antigo: `npm run release` depois do merge, e um

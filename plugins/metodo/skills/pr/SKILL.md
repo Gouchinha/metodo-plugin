@@ -33,12 +33,19 @@ lançador, ao juntar.**
      `build` correm na CI, não aqui; sem o script: `fila.sh npm run ci`, ou
      `fila.sh scripts/verificar.sh` (no claude-kit). É o que o CI corre, pela
      mesma ordem;
-   - **numa sessão de nuvem** (o CPU é da sessão, correr tudo não pesa em
-     ninguém): antes do único push, `git fetch` e `git merge origin/main`, e a
-     verificação **completa**, o mesmo comando que a CI corre (`npm run ci`,
-     ou `scripts/verificar.sh`) — **não** o `verificar:local`. Corre-se pelo
-     `fila.sh` na mesma, que no contentor não espera por ninguém e deixa o
-     marcador que o guarda do push confere. A CI fica a ser só a confirmação.
+   - **numa sessão de nuvem** (o CPU é da sessão): antes do push, `git fetch` e
+     `git merge origin/main`, e a verificação que **o repo declara** para a
+     nuvem: a linha `Verificação na nuvem: <comando>` do `CLAUDE.md` (ou
+     `AGENTS.md`), se existir, corrida **pela fila** (`fila.sh <comando>`, que no
+     contentor não espera por ninguém e deixa o marcador que o guarda do push
+     confere). **Sem essa linha, ou se a suite completa não corre no contentor
+     por causa do AMBIENTE (base de dados, locale, binários) e não do código**,
+     a sessão **não a repete em ciclo**: corre pela fila o lint, os tipos e os
+     testes do que mexeu, faz o push, e **a CI do GitHub é o árbitro**. No
+     máximo duas tentativas da suite completa. A descrição da PR (ou o resumo
+     para o lote) diz o que não correu localmente e porquê. **Nunca mais de uma
+     US por empurrar**: o contentor é efémero, e depois de cada US verificada
+     há push.
 
    Passar pela fila deixa o marcador que o hook do `git push` confere (US3 da
    033): sem ele, um push com código é bloqueado. O `AGENTS.md` (ou `CLAUDE.md`, num repo que ainda não converteu) de um repo com
@@ -172,15 +179,20 @@ ligar fundiria sem CI.
 
 ## Sessão de um lote: sem PR (spec 037)
 
-Uma sessão lançada para um lote do `/metodo:lancador` (o prompt diz que faz
-parte do lote X e que **não abre PR**) segue os passos 1 a 5 como acima (no
-servidor, o `verificar:local` do repo; na nuvem, junta a `origin/main` e corre
-a verificação completa), **não toca na versão** (sobe o lançador) e pára antes
-do 6: faz o push da branch, num só,
-e manda ao lançador o resumo que será a secção dela na PR única (o que
-muda e que US cobre, os testes e o que correu localmente, os achados e o
-destino de cada um, «Depois do merge, testar»). Fica à espera: o lançador
-pode devolver-lhe uma falha da CI do lote para corrigir. A PR é do lançador.
+Com `pr: unica` (o `/metodo:lancador` põe `--lote` no prompt), **toda a sessão
+lançada que escreve código** entrega a branch ao lançador e **não abre PR**: a
+ideia em `seguido`, a spec por implementar, o bug e o pendente. As PRs só de
+docs (as specs) também entram no lote do repo, salvo em `ciclo` sem código para
+juntar (aí a PR de docs é a entrega, como acima). A sessão segue os passos 1 a 5
+como acima (no servidor, o `verificar:local` do repo; na nuvem, a regra do passo
+1), **não toca na versão** (sobe o lançador) e pára antes do 6: faz o push da
+branch, num só, e manda ao lançador, por `send_message`, o resumo que será a
+secção dela na PR única: o que muda e que US cobre, os testes e o que correu
+localmente (e o que não, e porquê), os achados e o destino de cada um, «Depois do
+merge, testar» e as «Decisões provisórias, a rever por ti», se as houver. Fica à
+espera: o lançador pode devolver-lhe uma falha da CI do lote para corrigir. A PR
+é do lançador, que a junta, verifica e abre, com `Closes` e a versão subida uma
+vez.
 
 ## Resposta
 
