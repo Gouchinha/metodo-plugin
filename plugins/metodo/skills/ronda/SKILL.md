@@ -18,7 +18,10 @@ do servidor (`ronda/config.json`) ou aqui.
 A autorização de uma spec é a de sempre (spec 028, US1): a linha
 `**Ronda:** sim.` logo a seguir à linha `**Depende de:**`, posta pelo
 `/metodo:ideia` e nunca por esta skill. Sem a linha, ou com `não`, a ronda não
-lhe toca; tirar a autorização é mudar a linha na `main`.
+lhe toca; tirar a autorização é mudar a linha na `main`. A escolha `ronda`
+(skill `escolhas`: `perguntar` | `nao` | `sim`) decide só o que o
+`/metodo:ideia` escreve nessa linha sem perguntar a cada spec; esta skill não
+a lê, e uma spec já escrita não muda com ela.
 
 ## 1. Montar a tarefa de um repo
 

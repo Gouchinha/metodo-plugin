@@ -24,14 +24,19 @@ maneira como a sessão começava e depois das respostas às perguntas.
   (agent_id na entrada) passam sempre.
 - PreToolUse de AskUserQuestion (spec 025, US2): antes de o seletor abrir, as
   perguntas desse bloco têm de estar escritas no chat — o início de cada
-  pergunta e o rótulo de cada opção, sem contar maiúsculas, espaços a mais
-  nem negrito. Lê do transcript SÓ o texto visível que o Claude escreveu desde a
-  última mensagem dele (blocos `text` das mensagens do assistente), nunca
-  blocos de pensamento nem resultados de ferramentas. Se falta alguma, recusa
-  com o formato, uma vez por bloco: às vezes o texto visível fica no transcript
-  como bloco de pensamento vazio, e a segunda tentativa do mesmo bloco passa
-  para não entrar em ciclo. Cada opção tem de estar na linha do seu marcador
-  (1a, 1b…), como palavra inteira. Sub-agentes passam.
+  pergunta e o rótulo de cada opção na linha do seu marcador (1a, 1b…, palavra
+  inteira). A comparação ignora maiúsculas, acentos, pontuação, negrito, crases
+  e o sufixo «(Recommended)»/«(Recomendada)» que o seletor acrescenta. Lê do
+  transcript o texto que o Claude escreveu desde a última mensagem dele, no mesmo
+  turno ou em mensagens anteriores: blocos `text` e as narrações (a plataforma
+  grava às vezes o texto escrito antes de uma ferramenta como bloco `thinking`
+  de assinatura «narration»); nunca pensamento verdadeiro nem resultados de
+  ferramentas. Se falta alguma coisa, recusa dizendo o que falta (que pergunta,
+  que opção). Recusa UMA vez por turno: depois de uma recusa a tentativa seguinte
+  passa sempre, mesmo com o bloco reescrito (visto em sessões reais: o Claude
+  muda perguntas e rótulos entre tentativas, e uma regra «por bloco» recusava
+  2 a 5 vezes) e mesmo que o texto do turno não esteja no transcript quando o hook
+  corre. Um seletor respondido volta a armar a guarda. Sub-agentes passam.
 
 Cada evento tem a sua função, escolhida em main() (EVENTOS). Uma guarda nova
 (spec 031) é uma função e uma linha nessa tabela, mais a entrada no
@@ -39,12 +44,14 @@ hooks.json. A da spec 026 (só o Sonnet escreve código) vive à parte, em
 so-sonnet-implementa.py, com entrada própria. Falhar nunca trava a mensagem nem a pergunta.
 Testes: testar_seguir_o_metodo.py, ao lado.
 """
+import base64
 import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import unicodedata
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
@@ -99,6 +106,7 @@ PERGUNTAS_NO_CHAT = ("Escreve primeiro no chat as perguntas deste bloco (1., 2.;
                      "marcada; uma linha por opção) e depois abre o seletor com as mesmas.")
 PALAVRAS_DO_INICIO = 4  # da pergunta, basta o início: «Onde guardamos as respostas…» chega
 FORA_DA_COMPARACAO = re.compile(r"[*_`]+")
+SUFIXO_RECOMENDADA = re.compile(r"\s*[(\[]\s*(?:recommended|recomendad[ao])\s*[)\]]\s*$", re.I)
 EDICOES = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 RECOMECA = "trabalho novo nesta sessão → recomeça: perguntas → spec → código"
 
@@ -313,8 +321,16 @@ def guarda(entrada):
 
 
 def normalizar(texto):
-    """Sem maiúsculas, negrito/itálico/código nem espaços a mais: um ** ou dois espaços não recusam."""
-    return " ".join(FORA_DA_COMPARACAO.sub("", texto).casefold().split())
+    """Para comparar: sem negrito/itálico/código, maiúsculas, acentos nem pontuação (tudo o que não
+    é letra ou número vira um espaço): «**Sim, funde.**» e «sim funde» são o mesmo texto."""
+    texto = unicodedata.normalize("NFD", FORA_DA_COMPARACAO.sub("", texto).casefold())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^\w]+", " ", texto.replace("_", " ")).split())
+
+
+def rotulo_normalizado(rotulo):
+    """O rótulo da opção sem o sufixo que a convenção do seletor acrescenta: «Sim (Recommended)»."""
+    return normalizar(SUFIXO_RECOMENDADA.sub("", rotulo))
 
 
 def tem(palavras, texto):
@@ -322,8 +338,14 @@ def tem(palavras, texto):
     return re.search(r"(?<!\w)" + re.escape(palavras) + r"(?!\w)", texto) is not None
 
 
+def depois_do_marcador(marcador, linha):
+    """O que vem na linha a seguir ao marcador («1a»), ou None se a linha não o tem."""
+    m = re.search(r"(?<!\w)" + re.escape(marcador) + r"(?!\w)", linha)
+    return linha[m.end():] if m else None
+
+
 def assinatura(entrada_da_ferramenta):
-    """O bloco de perguntas, para reconhecer a segunda tentativa do mesmo bloco."""
+    """O bloco de perguntas (para diagnóstico)."""
     return json.dumps(entrada_da_ferramenta, sort_keys=True, ensure_ascii=False, default=str)
 
 
@@ -334,12 +356,30 @@ def texto_resultado(bloco):
     return c if isinstance(c, str) else ""
 
 
+def e_narracao(bloco):
+    """A plataforma grava às vezes o texto que o Claude escreve a meio do turno (antes de uma
+    ferramenta) como um bloco `thinking` cuja assinatura é do tipo «narration»: é texto visível no
+    chat, não pensamento. Os `thinking` verdadeiros vêm vazios (visto em transcripts reais)."""
+    try:
+        return bool(bloco.get("thinking")) and b"narration" in base64.b64decode(str(bloco.get("signature")) + "==")[:40]
+    except (ValueError, TypeError):
+        return False
+
+
+def texto_visivel(d):
+    """Os blocos `text` de uma mensagem do assistente e as narrações (ver e_narracao)."""
+    return [b.get("text") or "" for b in ES.blocos(d, "text")] + \
+           [b.get("thinking") or "" for b in ES.blocos(d, "thinking") if e_narracao(b)]
+
+
 def o_turno_ate_aqui(transcript):
-    """(texto escrito no chat, blocos já tentados sem sucesso), desde a última mensagem dele.
-    O texto é só o visível: os blocos `text` das mensagens do assistente, nunca `thinking` nem
-    resultados de ferramentas. «Tentados»: as assinaturas dos AskUserQuestion deste turno que
-    voltaram com erro (a recusa deste hook, seja qual for o formato do resultado)."""
-    partes, perguntas, tentados = [], {}, set()
+    """(texto escrito no chat, recusas por gastar), desde a última mensagem dele. O texto é o
+    visível: os blocos `text` das mensagens do assistente e as narrações, nunca o pensamento
+    nem resultados de ferramentas. «Recusas por gastar»: quantos AskUserQuestion deste turno
+    voltaram com erro (a recusa deste hook, seja qual for o formato do resultado, ou o seletor
+    fechado) sem que um seletor tenha sido respondido depois — seja ou não o mesmo bloco, porque
+    o Claude reescreve o bloco entre tentativas."""
+    partes, perguntas, recusas = [], set(), 0
     with open(transcript, encoding="utf-8") as f:  # um transcript ilegível rebenta aqui e deixa passar
         for linha in f:
             try:
@@ -347,37 +387,40 @@ def o_turno_ate_aqui(transcript):
             except ValueError:
                 continue
             if ES.mensagem_humana(d):
-                partes, perguntas, tentados = [], {}, set()
+                partes, perguntas, recusas = [], set(), 0
                 continue
             if d.get("type") == "assistant":
-                partes += [b.get("text") or "" for b in ES.blocos(d, "text")]
-            perguntas.update({b.get("id"): assinatura(b.get("input")) for b in ES.blocos(d, "tool_use")
-                              if b.get("name") == "AskUserQuestion"})
-            tentados |= {perguntas[b.get("tool_use_id")] for b in ES.blocos(d, "tool_result")
-                         if b.get("is_error") and b.get("tool_use_id") in perguntas}
-    return "\n".join(partes), tentados
+                partes += texto_visivel(d)
+            perguntas |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
+            for b in ES.blocos(d, "tool_result"):
+                if b.get("tool_use_id") in perguntas:
+                    recusas = recusas + 1 if b.get("is_error") else 0
+    return "\n".join(partes), recusas
 
 
 def falta_no_chat(entrada_da_ferramenta, escrito):
-    """True se falta o início de alguma pergunta, ou alguma opção na linha do seu marcador
-    (`1a`, `2b`…); None se a entrada é estranha (e então deixa-se passar)."""
+    """O que falta no chat: o início de alguma pergunta, ou alguma opção na linha do seu marcador
+    (`1a`, `2b`…), cada falta descrita (lista vazia = está tudo); None se a entrada é estranha
+    (e então deixa-se passar)."""
     perguntas = entrada_da_ferramenta.get("questions") if isinstance(entrada_da_ferramenta, dict) else None
     if not isinstance(perguntas, list) or not perguntas:
         return None
     texto = normalizar(escrito)
     linhas = [normalizar(l) for l in escrito.splitlines()]
-    falta = False
+    faltas = []
     for n, p in enumerate(perguntas, 1):
         if not isinstance(p, dict) or not isinstance(p.get("question"), str) or not isinstance(p.get("options"), list):
             return None
         inicio = normalizar(" ".join(p["question"].split()[:PALAVRAS_DO_INICIO]))
-        falta = falta or bool(inicio) and not tem(inicio, texto)
+        if inicio and not tem(inicio, texto):
+            faltas.append(f"a pergunta {n} («{' '.join(p['question'].split()[:PALAVRAS_DO_INICIO])}…»)")
         for letra, o in zip("abcdefghijklmnopqrstuvwxyz", p["options"]):
-            rotulo = normalizar(o.get("label") or "") if isinstance(o, dict) and isinstance(o.get("label"), str) else ""
-            if rotulo and not any(tem(f"{n}{letra}", l) and tem(rotulo, l.split(f"{n}{letra}", 1)[1]) for l in linhas
-                                  if f"{n}{letra}" in l):
-                falta = True
-    return falta
+            etiqueta = o.get("label") if isinstance(o, dict) and isinstance(o.get("label"), str) else ""
+            rotulo = rotulo_normalizado(etiqueta)
+            if rotulo and not any((r := depois_do_marcador(f"{n}{letra}", l)) is not None and tem(rotulo, r)
+                                  for l in linhas):
+                faltas.append(f"a opção {n}{letra} («{SUFIXO_RECOMENDADA.sub('', etiqueta).strip()}») na linha do marcador {n}{letra}")
+    return faltas
 
 
 def perguntas_no_chat(entrada):
@@ -388,16 +431,18 @@ def perguntas_no_chat(entrada):
     if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
         return
     try:
-        escrito, tentados = o_turno_ate_aqui(transcript)
+        escrito, recusas = o_turno_ate_aqui(transcript)
     except (OSError, UnicodeDecodeError):
         return
-    # Recusa uma vez por bloco: o texto visível às vezes fica no transcript como bloco de
-    # pensamento vazio (visto em sessões reais) e aí o hook não o vê; a segunda tentativa
-    # do mesmo bloco, no mesmo turno, passa. Um bloco novo volta a ser verificado.
-    if assinatura(entrada.get("tool_input")) in tentados:
+    # Recusa uma vez: depois de uma recusa neste turno a tentativa seguinte passa sempre, mesmo que o
+    # Claude tenha reescrito o bloco (as perguntas e os rótulos mudam entre tentativas: visto em
+    # sessões reais, 2 a 5 recusas seguidas) ou que o texto não esteja no transcript quando o hook
+    # corre. Um seletor respondido depois volta a armar a guarda para o bloco seguinte.
+    if recusas:
         return
-    if falta_no_chat(entrada.get("tool_input"), escrito):
-        negar(PERGUNTAS_NO_CHAT)
+    faltas = falta_no_chat(entrada.get("tool_input"), escrito)
+    if faltas:
+        negar(f"{PERGUNTAS_NO_CHAT} Falta no chat: {'; '.join(faltas)}.")
 
 
 def negar(razao):

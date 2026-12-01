@@ -1,6 +1,6 @@
 ---
 name: escolhas
-description: As escolhas do método (spec 038) — que runner, que ambiente, se a PR leva preview, que modelo, que estratégia de PR, o modo da sessão (ciclo ou seguido) e o merge (dele ou automático). Usar quando uma skill ou uma decisão depende de uma escolha (ler o valor e dizer de onde veio), quando falta valor (perguntar uma vez e guardar), e quando ele pergunta «que escolhas tenho?» ou pede para mudar uma.
+description: As escolhas do método (spec 038) — que runner, que ambiente, se a PR leva preview, que modelo, que estratégia de PR, o modo da sessão (ciclo ou seguido), o merge (dele ou automático) e a ronda (se cada spec nova fica autorizada para a ronda noturna). Usar quando uma skill ou uma decisão depende de uma escolha (ler o valor e dizer de onde veio), quando falta valor (perguntar uma vez e guardar), e quando ele pergunta «que escolhas tenho?» ou pede para mudar uma.
 ---
 
 # Escolhas do método
@@ -51,6 +51,12 @@ hoje sem valor (`por-feature (sem valor: como hoje)`). Quem o usa: o
 lançador (`pr`, `ambiente`), o Worker da 024 (`runners`, lê o ficheiro do
 repo e o global pela API do GitHub, não esta CLI) e a guarda da 026.
 
+**Ronda**: `ronda` (`perguntar` | `nao` | `sim`) diz se cada spec nova fica
+autorizada para a ronda noturna. `nao` e `sim` calam a pergunta da skill
+`ideia` (escreve `**Ronda:** não.` ou `**Ronda:** sim.`); `perguntar`, ou sem
+valor, mantém a pergunta em cada spec. O lançador lê-a e passa-a às sessões
+que lança (`Ronda: <valor>` no prompt).
+
 **Modelo da implementação** (spec 038 US7): `escolhas.py guarda-modelo` é o
 que a guarda da spec 026 consulta antes de negar código escrito fora do
 Sonnet. Sai **0** com a guarda ativa (`sonnet` ou sem valor: é a regra da 026)
@@ -93,7 +99,7 @@ Até ele responder, cada skill continua a fazer o que faz hoje sem valor.
 
 ## Ver e mudar
 
-- «Que escolhas tenho?» → `escolhas.py listar`: a tabela das sete, com o
+- «Que escolhas tenho?» → `escolhas.py listar`: a tabela das oito, com o
   valor e a origem neste repo. Ao lado dos runners diz que só contam o repo e
   o global (o Worker da spec 024 não vê variáveis nem sessões). Mostra-se a
   tabela como vem, sem a reescrever.

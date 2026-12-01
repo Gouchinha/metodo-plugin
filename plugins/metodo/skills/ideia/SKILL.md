@@ -93,7 +93,11 @@ da spec e a escrita da spec valem nos dois regimes.
    - Ele pode mudar a meio («afinal para na spec»): vale a última palavra
      dele, para esta sessão, e a sessão volta a dizer a linha «Modo: …».
    - Uma sessão lançada com o modo no prompt («Modo: seguido · Merge:
-     automático», vindo do `/metodo:lancador`) não pergunta: é o nível sessão.
+     automático · Ronda: não», vindo do `/metodo:lancador`, que o leva em
+     todas as sessões) não pergunta: é o nível sessão. Com `Modo: seguido`
+     segue a secção «Modo seguido»; com `Modo: ciclo` **não oferece o seguido
+     nem pergunta o merge**: para na spec. Só uma chave que a linha não traz
+     (sem valor em lado nenhum) se pergunta.
 3. Se a feature já tem "Ideias para complementar", perguntar por cada uma que
    toque no que se está a fazer: (a) entra já como User Story, (b) fica para
    depois (mantém-se na lista), ou (c) descarta-se.
@@ -105,12 +109,15 @@ da spec e a escrita da spec valem nos dois regimes.
      nisso», e é desta linha que o `/metodo:lancador` tira a ordem. Uma spec
      que já existe e não tem a linha ganha-a no commit em que se atualiza.
    - **Ronda noturna** (spec 028): ao escrever ou atualizar uma spec,
-     **perguntar** se fica autorizada para a ronda (o `claude -p` do servidor
+     decide-se se fica autorizada para a ronda (o `claude -p` do servidor
      implementa sozinho uma US por noite desta spec, deixando uma PR em
-     draft). A resposta escreve-se na linha a seguir à do «Depende de»:
-     `**Ronda:** sim.` ou `**Ronda:** não.`. Nunca se põe `sim` sem ele
-     dizer; sem resposta, `não`. Numa spec que já tem a linha, não se muda
-     sem ele pedir.
+     draft). Lê-se a escolha `ronda` (`escolhas.py efetivo ronda`, ou a linha
+     `Ronda:` do prompt, que ganha): com `nao`, escreve `**Ronda:** não.` sem
+     perguntar; com `sim`, escreve `**Ronda:** sim.` sem perguntar (foi ele que
+     o guardou); com `perguntar` ou sem valor, **pergunta**, como sempre. A
+     linha escreve-se a seguir à do «Depende de». Nunca se põe `sim` sem ele
+     o ter dito (a pergunta ou a escolha); sem resposta, `não`. Numa spec que
+     já tem a linha, não se muda sem ele pedir.
    - User Stories numeradas com Acceptance Criteria verificáveis.
    - "Decisões tomadas", com o porquê de cada escolha.
    - Assumir que as User Stories vão ter ferramentas MCP e dizê-lo na spec

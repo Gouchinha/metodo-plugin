@@ -124,6 +124,15 @@ CATALOGO = {
         "rotulos": {"automatico": "automático"},
         "sessao": True,
     },
+    "ronda": {
+        "nome": "Ronda",
+        "opcoes": ["perguntar", "nao", "sim"],
+        "sugestao": "perguntar",
+        "muda": "nao quando as specs novas não vão para a ronda noturna; sim quando vão sempre",
+        "le": "skills /metodo:ideia (ponto «Ronda noturna»), /metodo:ronda e /metodo:lancador",
+        "sem_valor": "perguntar (sem valor: a skill ideia pergunta em cada spec, como hoje)",
+        "rotulos": {"nao": "não"},
+    },
 }
 
 

@@ -248,12 +248,17 @@ uma só ronda, e guarda-se o que ele responder).
     dependências, branch de integração) está em «Lotes» (abaixo) e no passo 7.
     O branch de integração não entra no prompt de cada sessão por causa desta
     escolha: só as de lote levam o ponto 8 do passo 4.
-- **Modo e merge** (`modo`: ciclo | seguido; `merge`: dele | automatico, spec
-  042). Lêem-se com `escolhas.py efetivo modo|merge`, corrido na pasta do repo
-  de cada ideia (lê o `docs/escolhas.md` dele). Como cada ideia vai para a
-  sessão dela, o `modo` e o `merge` seguem no prompt (ponto 2, abaixo). Com
-  `pr: unica`, uma ideia em `seguido` não entra em lotes: abre a sua PR, como
-  as ideias hoje (US1.3 da 037).
+- **Modo, merge e ronda** (`modo`: ciclo | seguido; `merge`: dele |
+  automatico, spec 042; `ronda`: perguntar | nao | sim). **Lêem-se sempre,
+  antes de lançar**, com `escolhas.py efetivo modo|merge|ronda` (e `pr`, acima),
+  corridos na pasta do repo de cada item (lê o `docs/escolhas.md` dele). O
+  lançador di-los **numa linha por cima da lista**, com a origem
+  (`escolhas.py linha`): «Modo: seguido, do global · Merge: automático, do
+  global · PR: unica, do global · Ronda: não, do global». O `modo`, o `merge`
+  e a `ronda` seguem no prompt de **cada** sessão lançada (ponto 2, abaixo),
+  para elas não os perguntarem a ele. Com `pr: unica`, uma ideia em `seguido`
+  não entra em lotes: abre a sua PR, como as ideias hoje (US1.3 da 037); os
+  lotes valem para as specs por implementar.
 
 ### Lotes: uma PR e uma CI para várias features (spec 037)
 
@@ -340,11 +345,14 @@ mesma resposta: `3 preview`, `3 sem preview`, `todas preview`; o que ele
 corrigiu ganha à sugestão. Num lote, a PR leva a label se algum item dele for
 «com preview», e o preview mostra o lote todo.
 
-Por baixo do cabeçalho da lista, uma linha explica o sufixo `s`, só para
-ideias por especificar: `3s` lança a ideia 3 em `seguido` (a sessão faz a spec, a
-implementação e a PR) e `3` lança-a no `modo` resolvido
-(`escolhas.py efetivo modo`, por omissão `ciclo`). O sufixo vale só para
-ideias por especificar: em itens que já são specs ou US, o sufixo não se aplica.
+Por baixo do cabeçalho da lista, uma linha diz o `modo` resolvido (a mesma da
+linha de cima: `Modo: seguido, do global`) e explica os sufixos, só para ideias
+por especificar: `3s` lança a ideia 3 em `seguido` (a sessão faz a spec, a
+implementação e a PR), `3c` lança-a em `ciclo` (a sessão para na spec) e `3`
+lança-a no `modo` resolvido (`escolhas.py efetivo modo`, por omissão `ciclo`).
+Quando o padrão é `seguido`, o `c` é a saída; quando é `ciclo`, o `s`. O sufixo
+ganha ao valor guardado. Vale só para ideias por especificar: em itens que já
+são specs ou US, o sufixo não se aplica.
 
 Com lotes, a lista agrupa-se por lote (acima): o cabeçalho do lote, e os
 itens por baixo, numerados seguidos de um lote para o outro, para ele os
@@ -509,25 +517,40 @@ todas na mesma resposta:
   remotas (`git fetch` e `git ls-tree --name-only <branch> docs/features/`
   para cada `origin/*`): uma spec numa PR aberta já ocupa o número.
 - **O prompt** de cada uma, em português, leva:
-  1. o item tal como está escrito e de onde vem (a issue, com o `#N`, ou
-     `docs/ideias.md` ou a secção do `docs/EM-CURSO.md`), entre «»; e o pedido de que a **primeira
-     linha da primeira resposta** da sessão seja esse item, em citação (`> …`,
-     linha a linha se tiver várias), copiado exactamente — com a data, sem
-     cortes nem reformulações — e só depois o resto (spec 017: o prompt tem
-     muito texto e ele tem de reconhecer a ideia logo); logo a seguir, sozinha
-     numa linha e exactamente neste formato, a linha do nome da lista
-     (passo 3): `Nome da sessão: «Títulos das lançadas»` — é por ela que a
-     sessão fica com esse nome (spec 041);
+  1. **A abertura da sessão**, que o prompt exige por esta ordem e antes de
+     qualquer chamada a ferramentas (sem `Read`, `Bash`, `Skill` nem
+     `AskUserQuestion` primeiro; só depois destas duas linhas vem o resto,
+     spec 017: o prompt tem muito texto e ele tem de reconhecer a ideia logo):
+     1.º o item tal como está escrito e de onde vem (a issue, com o `#N`, ou
+     `docs/ideias.md` ou a secção do `docs/EM-CURSO.md`; o prompt traz-o entre
+     «»), copiado exactamente,
+     com a data, sem cortes nem reformulações, **em citação** (`> …`, linha a
+     linha se tiver várias): a **primeira linha da primeira resposta**; 2.º,
+     logo a seguir, sozinha numa linha e exactamente neste formato, a linha do
+     nome da lista (passo 3): `Nome da sessão: «Títulos das lançadas»` — é por
+     ela que a sessão fica com esse nome (spec 041). O prompt dá o exemplo da
+     abertura, e a sessão responde igual, com o item dela:
+
+     ```
+     > #123 · 2026-11-30 — corrigir os títulos das sessões lançadas
+     Nome da sessão: «Títulos das lançadas»
+     ```
+
+     O prompt avisa que uma primeira resposta que abra com uma ferramenta, ou
+     com «Vou começar por…», está errada (só 3 de 14 sessões abriram assim);
   2. por onde começar: `/metodo:ideia` para uma ideia; para um pendente,
      `/metodo:us` (por implementar) ou `/metodo:depurar` (um bug); para uma
      spec por implementar, `/metodo:us`, com o caminho da spec e as US que
-     faltam. Numa ideia em `seguido` (sufixo `s`), o prompt leva ainda a
-     linha `Modo: seguido · Merge: automático`: é o nível «sessão» da 038. O
-     `merge` é o de `escolhas.py efetivo merge` se tiver valor, senão a
-     sugestão `automatico` que acompanha o `seguido`. A sessão não pergunta o
-     modo nem o merge (US2.4 da 042, já no `/metodo:ideia`). Uma ideia sem
-     sufixo cujo `modo` resolvido não é `ciclo` leva também a linha, com os
-     valores resolvidos; sem valor nenhum não leva linha e a sessão pergunta;
+     faltam. **Todo o prompt leva a linha** `Modo: <valor> · Merge: <valor> ·
+     Ronda: <valor>` (o nível «sessão» da 038), com os valores de
+     `escolhas.py efetivo modo|merge|ronda` (os que o lançador leu e disse por
+     cima da lista, guardados ou resolvidos), para a sessão não perguntar o
+     modo, o merge nem a ronda (US2.4 da 042, já no `/metodo:ideia`). Uma
+     ideia com o sufixo `s` leva `Modo: seguido` e uma com `c` leva `Modo:
+     ciclo`, seja qual for o valor guardado; o `merge` continua a ser o de
+     `efetivo merge` se tiver valor, senão a sugestão que acompanha o modo
+     (`automatico` com `seguido`, `dele` com `ciclo`). Só uma chave **sem valor
+     nenhum** fica fora da linha, e essa a sessão pergunta;
   3. onde trabalha, numa de duas variantes, que vai **sempre** no prompt,
      mesmo sem outras sessões no repo:
      - **No servidor**: trabalha num worktree seu, sem mexer na pasta

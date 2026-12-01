@@ -57,6 +57,13 @@ class Base(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "app")
         os.makedirs(self.repo)
         subprocess.run(["git", "init", "-q", self.repo], check=True)
+        # o hook corre de uma cópia do plugin com o escolhas.md vazio: as escolhas globais reais
+        # (modo, merge… guardados no claude-kit) não podem mudar o que os testes esperam
+        plugin = os.path.join(self.tmp, "metodo")
+        shutil.copytree(os.path.dirname(AQUI), plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(plugin, "escolhas.md"), "w", encoding="utf-8") as f:
+            f.write("# Escolhas globais do método (spec 038)\n")
+        self.hook = os.path.join(plugin, "hooks", "seguir-o-metodo.py")
 
     def transcript(self, *partes):
         caminho = os.path.join(self.tmp, "s1.jsonl")
@@ -75,7 +82,7 @@ class Base(unittest.TestCase):
 
     def correr(self, entrada):
         env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
-        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=env,
+        r = subprocess.run([sys.executable, self.hook], input=json.dumps(entrada), env=env,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout) if r.stdout.strip() else None
@@ -182,7 +189,7 @@ class LinhaDoMetodo(Base):
 
     def test_entrada_estragada_nao_trava(self):
         env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config}
-        r = subprocess.run([sys.executable, HOOK], input="{nada", env=env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, self.hook], input="{nada", env=env, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
@@ -381,7 +388,9 @@ class PerguntasNoChat(Base):
             return None
         h = saida["hookSpecificOutput"]
         self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "deny"))
-        return h["permissionDecisionReason"]
+        self.razao = h["permissionDecisionReason"]  # a razão inteira, com o que falta
+        self.assertTrue(self.razao.startswith(RECUSA), self.razao)
+        return RECUSA
 
     def test_lista_completa_passa_sem_juntar_nada(self):
         self.assertIsNone(self.perguntar(escrito(LISTA)))
@@ -396,6 +405,41 @@ class PerguntasNoChat(Base):
         metade = LISTA.index("2. Quem")
         self.assertIsNone(self.perguntar(escrito(LISTA[:metade]), chamada("Bash", {"command": "ls"}),
                                          escrito(LISTA[metade:])))
+
+    def test_a_recusa_diz_o_que_falta(self):
+        self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem").replace("Num ficheiro", "Noutro")))
+        self.assertIn("a pergunta 2 («Quem pode responder no…»)", self.razao)
+        self.assertIn("a opção 1b («Num ficheiro»)", self.razao)
+        self.assertNotIn("opção 1a", self.razao)
+
+    def test_caso_real_recommended_acentos_e_pontuacao(self):
+        # o caso da sessão: rótulos com o sufixo «(Recommended)» do seletor, a lista com «(recomendada)» e dois pontos
+        real = {"questions": [{"question": "Queres que eu funda a PR 154 agora?", "header": "Merge", "multiSelect": False,
+                               "options": [{"label": "Sim, funde (Recommended)", "description": "x"},
+                                           {"label": "Não, fundo eu.", "description": "y"}]}]}
+        lista = ("1. Queres que eu funda a PR 154 agora?\n"
+                 "   - 1a. Sim, funde (recomendada): faço o merge na `main`, a tag 0.39.0 sai sozinha.\n"
+                 "   - 1b. **Nao, fundo eu**: a PR fica aberta, com a CI verde.")
+        self.assertIsNone(self.perguntar(escrito(lista), entrada_da_ferramenta=real))
+
+    def test_texto_do_mesmo_turno_gravado_como_narracao_conta(self):
+        # transcript real: o texto escrito antes da ferramenta fica como bloco thinking de assinatura «narration»
+        import base64
+        sig = base64.b64encode(b"\x08\x04\x12\x1e\n\x11\x08\x14\x18\x02\x38\x01B\tnarration\x12").decode()
+        narr = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": LISTA, "signature": sig}]}}
+        self.assertIsNone(self.perguntar(narr))
+
+    def test_bloco_reescrito_depois_da_recusa_passa(self):
+        # caso real: a 2.ª tentativa tinha outra pergunta e outros rótulos, e voltava a ser recusada (2 a 5 vezes)
+        outro = {"questions": [{"question": "Avançamos já com isto?", "header": "Já", "multiSelect": False,
+                                "options": [{"label": "Sim (Recommended)", "description": "a"}, {"label": "Não", "description": "b"}]}]}
+        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                         escrito("nada"), entrada_da_ferramenta=outro))
+
+    def test_depois_de_uma_resposta_a_guarda_volta_a_armar(self):
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        chamada("AskUserQuestion", PERGUNTAS, "1a, 2b")), RECUSA)
 
     def test_sem_lista_recusa_com_a_razao(self):
         self.assertEqual(self.perguntar(), RECUSA)
@@ -586,7 +630,7 @@ class ModoDaSessao(Base):
         e = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
         e.pop("METODO_MODO", None)
         e.update(env or {})
-        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=e,
+        r = subprocess.run([sys.executable, self.hook], input=json.dumps(entrada), env=e,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
@@ -598,7 +642,7 @@ class ModoDaSessao(Base):
         e = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin"}
         e.pop("METODO_MODO", None)
         e.update(env or {})
-        r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), env=e,
+        r = subprocess.run([sys.executable, self.hook], input=json.dumps(entrada), env=e,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
