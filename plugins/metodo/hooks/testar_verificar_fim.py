@@ -179,7 +179,7 @@ class VerificarFim(RepoDeBrincar):
     def test_o_hooks_json_do_plugin_liga_este_hook_no_stop(self):
         (hook,) = self.stop_do_plugin()
         self.assertEqual(hook["type"], "command")
-        self.assertEqual(hook["command"], 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/verificar-fim.sh"')
+        self.assertEqual(hook["command"], 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/correr.py" verificar-fim.sh')
         self.assertEqual(hook["statusMessage"], "A verificar os testes e o plugin...")
 
     def test_o_settings_do_kit_ja_nao_liga_a_copia(self):

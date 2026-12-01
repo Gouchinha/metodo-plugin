@@ -242,7 +242,7 @@ class NoHooksJson(unittest.TestCase):
         comandos = {}
         for entrada in pre:
             for h in entrada["hooks"]:
-                comandos.setdefault(h["command"].split("/hooks/")[-1].split('"')[0], []).append(entrada["matcher"])
+                comandos.setdefault(h["command"].split("correr.py\" ")[-1], []).append(entrada["matcher"])
         self.assertEqual(comandos.get("so-sonnet-implementa.py"), ["Edit|Write|MultiEdit|NotebookEdit"])
         # entradas separadas: cada guarda decide por si
         self.assertTrue(all(len(e["hooks"]) == 1 for e in pre

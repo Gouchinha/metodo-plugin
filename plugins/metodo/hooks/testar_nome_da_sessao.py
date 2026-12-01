@@ -430,7 +430,7 @@ class NomeDaSessao(unittest.TestCase):
         self.assertEqual(len(grupo), 1)
         self.assertEqual(grupo[0]["hooks"], [{
             "type": "command",
-            "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/nome-da-sessao.py"',
+            "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/correr.py" nome-da-sessao.py',
             "timeout": 10,
         }])
 

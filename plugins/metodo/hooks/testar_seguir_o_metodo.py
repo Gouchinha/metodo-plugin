@@ -730,16 +730,16 @@ class LigadoNoHooksJson(unittest.TestCase):
                             for _, cs in self.entradas("UserPromptSubmit")))
 
     def test_us3_askuserquestion_numa_entrada_propria(self):
-        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/correr.py" seguir-o-metodo.py']),
                       self.entradas("PostToolUse"))
 
     def test_us4_edicoes(self):
         self.assertIn(("Edit|Write|MultiEdit|NotebookEdit",
-                       ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+                       ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/correr.py" seguir-o-metodo.py']),
                       self.entradas("PreToolUse"))
 
     def test_025_us2_askuserquestion_antes_de_abrir(self):
-        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/seguir-o-metodo.py"']),
+        self.assertIn(("AskUserQuestion", ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/correr.py" seguir-o-metodo.py']),
                       self.entradas("PreToolUse"))
 
 

@@ -337,7 +337,9 @@ class Ligacao(unittest.TestCase):
                               "tool_input": {"file_path": os.path.join(pasta, "docs/ideias.md")}})
         raiz = os.path.dirname(AQUI)
         r = subprocess.run(comandos[0].replace("${CLAUDE_PLUGIN_ROOT}", raiz), shell=True,
-                           input=entrada, capture_output=True, text=True)
+                           input=entrada, capture_output=True, text=True,
+                           # sem plugin sincronizado da conta, que faria o lançador ceder
+                           env=dict(os.environ, METODO_CONFIG_DIR=pasta))
         self.assertEqual(json.loads(r.stdout)["decision"], "block")
 
 

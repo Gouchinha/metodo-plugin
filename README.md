@@ -1,3 +1,2 @@
-# metodo-plugin
-
-Cópia gerada do plugin `metodo` do claude-kit, publicada pela CI a cada versão. Não se edita aqui.
+Cópia gerada do claude-kit (plugin `metodo`, versão 0.40.0), publicada pela CI a cada versão.
+Não se edita aqui: qualquer alteração faz-se no claude-kit e é reescrita na publicação seguinte.
