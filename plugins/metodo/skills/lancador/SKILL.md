@@ -352,6 +352,22 @@ o resto desta secção não se aplica.
 - **Quantos lotes.** Não há linha com a contagem: o cabeçalho de cada lote já
   diz quantas sessões e que é uma PR. Com o lançamento todo no ar, ele vê UMA
   coisa por lote (passo 7): «Lote A pronto, CI verde: #N — funde».
+- **Um lote aberto por repo** (spec 055). Um lançador pode ter vários lotes ao
+  longo do tempo, mas em cada repo só **um está aberto**: o que o lançador está
+  a juntar ou cuja PR ainda não fundiu. Lotes de repos diferentes correm em
+  paralelo. As sessões do **lote seguinte** do mesmo repo arrancam já, cada uma
+  na sua branch a partir da `origin/main`; só a **junção** e a PR esperam que o
+  lote aberto funda (passo 7). A exceção é a de sempre: o que depende de código
+  do lote aberto arranca só quando ele funde (`(espera pelo lote A)`). O
+  cabeçalho diz o que espera: `Lote B — [SKILL] 2 sessões, uma PR (junta depois
+  do lote A)`. Duas PRs de lote do mesmo repo ao mesmo tempo gastavam CIs que se
+  invalidam uma à outra e resolviam os mesmos conflitos duas vezes.
+- **As letras** seguem-se no lançador inteiro: A, B, C…, sem repetir, mesmo em
+  repos diferentes e de um lançamento para o seguinte. «O lote C» é sempre o
+  mesmo, nas mensagens, nos nomes das sessões (a letra vai no fim do título,
+  pelo hook, spec 055) e nas PRs.
+- **Lote de um só item** é um lote como os outros: o lançador junta-o, sobe a
+  versão e abre a PR.
 - **Dependências.** Uma feature que depende de outra que está na lista
   (como o passo 2 as lê) **não entra no lote dela**: vai para um lote
   seguinte, marcado `(espera pelo lote A)`, que só se lança depois de o lote
@@ -363,9 +379,37 @@ o resto desta secção não se aplica.
   gastaria uma CI por branch: a lista diz-o numa linha e propõe PRs por
   feature, sem lotes. Com `push` só na `main` (o `claude-kit` e os
   managers), há lotes.
+- **A que lote vai cada item** (spec 055). Na primeira lista e no «lança mais
+  isto» (passo 8), as regras aplicam-se por esta ordem, e a primeira que decide
+  ganha:
+  1. **o que ele disser** («põe o 3 no lote A», «tira o 3 do lote») ganha
+     sempre;
+  2. **urgente** → fora de lote, com PR própria;
+  3. **outro repo** → um lote desse repo (nunca se misturam repos);
+  4. **depende** de um item de um lote → o lote seguinte desse repo,
+     `(espera pelo lote X)`;
+  5. **correção ao que um lote criou** → esse lote, se ainda não fundiu (com o
+     custo, como no passo 8);
+  6. **mesmos ficheiros** que um item de um lote que ainda não começou a juntar
+     → esse lote: o conflito resolve-se uma vez, na junção;
+  7. **o resto** enche o lote do repo que ainda não começou a juntar, até 4
+     sessões; cheio, ou já a juntar, abre-se o lote seguinte.
+
+  «Mesmos ficheiros» é um palpite pelo texto do item (as skills, os scripts ou
+  os ecrãs que nomeia) e pelo que as sessões a correr já mudaram
+  (`git diff --name-only origin/main...<branch>`); na dúvida não se aplica e
+  cai na regra 7. Cada item novo diz na linha a regra que o decidiu:
+  `· depende do lote A`, `· mesmos ficheiros que o 2`, `· junta-se ao lote A`,
+  `· enche o lote B`, `· urgente`.
 - **O que ele pode fazer ao responder:** mudar o tamanho de um lote, mover
   itens de um lote para outro, ou tirar um item do lote (`tira o 3 do lote`),
-  que volta a ter PR própria. **Sem correção, valem os lotes propostos.** Os
+  que volta a ter PR própria. **Sem correção, valem os lotes propostos.**
+  Uma sessão **já lançada** muda de lote sem ser relançada (spec 055): quando
+  ele pede («põe o 3 no lote B», «tira o 3 do lote»), ou quando o lote dela
+  fundiu antes de ela entregar, o lançador manda-lhe por `send_message` o que
+  `python3 ../../lancar.py muda-lote --lote B --lancador <id deste lançador>
+  [--branch-lote <branch>]` imprime (ou `--sem-lote`, para quem sai e passa a
+  abrir a sua PR). O hook troca a letra no fim do nome dela. Os
   lotes aprovados aqui são os que o passo 6 lança depois, sem voltar a
   perguntar.
 - **O teto e a CI.** Os itens de um lote contam um a um para o teto de
@@ -666,8 +710,42 @@ Os itens que ficaram à espera vêm numa linha por dependência, com onde ela
 está: `à espera: 031, 032 — da 030 (PR #120)`. Os que passaram do teto de
 sessões no servidor vão numa linha à parte: `à espera de vaga: 034, 036`.
 
-O lançador não pergunta se se arquiva. O ponto do que cada sessão fez e
-falta fazer vem no `/metodo:fecho`, e é aí que ele decide.
+O lançador não pergunta se se arquiva as filhas: segue a regra de
+«Arquivar as filhas», abaixo (spec 054). O ponto do que cada sessão fez e falta
+fazer vem no `/metodo:fecho`; arquivar o próprio lançador é decisão dele.
+
+### Arquivar as filhas (spec 054)
+
+Decisão dele, 2026-12-03: **só o lançador arquiva, e só as filhas** (as sessões
+com a tag `lancado-por:<id deste lançador>`). As sessões soltas e o próprio
+lançador ficam com ele.
+
+- **Quando se vê:** quando a PR do lote entra na `main` (ou a PR própria de uma
+  filha, ou a da spec), e sempre que ele pergunta «como estão?».
+- **Os dados de cada filha** vão para um JSON no scratchpad: `caso` (`lote`,
+  `pr`, `spec` ou `parada`, esta para a que parou com perguntas e nada a
+  entregar), `estado` (o `status_bucket` do `get_session`), `pr` (o estado da
+  PR que conta, por `gh api`: `merged`, `open`, `closed` ou `nenhuma`),
+  `pergunta_pendente` (`needs_action`, ou `blocked`), `pergunta_na_issue` (a
+  issue do item tem um comentário com a pergunta e `vez:tua`),
+  `trabalho_na_origin` (a branch dela existe na `origin` com commits dela) e
+  `guarda_local` (a última linha `Guarda local: …` que ela mandou; se teve
+  turnos depois dessa linha, pede-se de novo com `send_message` e espera-se).
+- **A decisão:** `python3 <plugin>/arquivar.py decidir --dados <ficheiro>` (a
+  partir da pasta desta skill, `../../arquivar.py`), que imprime
+  `<veredicto>: <motivo>`:
+  - `arquivar` → `archive_session`, e o resumo diz quais se arquivaram;
+  - `retomar` (falhada, com trabalho na `origin`) → `send_message` a pedir que
+    continue de onde ficou;
+  - `perguntar` (falhada sem nada, ou PR fechada sem merge) → pergunta-se a
+    ele, em escolha múltipla, escrita primeiro no chat;
+  - `nao` → nada; se o motivo é dele (uma pergunta, um merge), vai para «À tua
+    espera».
+- **O lançador não se arquiva.** O mesmo `decidir`, com `caso: lancador`,
+  `filhas_vivas` e `itens_em_espera`: com `arquivar`, diz-lhe «podes arquivar o
+  lançador»; quem arquiva é ele.
+- Nunca se chama `archive_session` sem o `decidir` ter dado `arquivar` na mesma
+  resposta.
 
 ### À tua espera: o lançador faz de índice
 
@@ -724,6 +802,13 @@ assim que a anterior funde, sem ele voltar ao lançador.
   qualquer dependência e lançam-se as sessões do lote seguinte com as regras
   do passo 4 e `--espera-entrou "o lote A entrou na main com a PR #130"`. Uma
   dependência dentro do mesmo lote não existe: foi para o lote seguinte.
+- **Um lote a fechar enquanto outro abre** (spec 055). Quando a PR do lote
+  aberto de um repo funde, o lote seguinte desse repo (cujas sessões já
+  arrancaram, sem dependência) pode juntar-se: o lançador recomeça a branch de
+  junção a partir da `main` nova e junta-o (passo 7) assim que todas as sessões
+  dele tiverem entregado, com os três passos do invariante. As que já
+  entregaram partiram de uma `main` mais velha: o passo 1 do invariante apanha
+  os conflitos, e um que obrigue a decidir comportamento vai à sessão dona.
 - **Fechada sem merge**, sessão arquivada sem PR, ou lote que o `/metodo:fecho`
   deixou por fundir: não se lança o que espera por ela. Diz-se o que aconteceu
   e pergunta-se em `AskUserQuestion`: «lançar mesmo assim», «esperar» ou
@@ -733,8 +818,8 @@ assim que a anterior funde, sem ele voltar ao lançador.
   (volta-se a ver com `send_later`, a cada 30 minutos). Um item que deixou de
   esperar pela dependência também passa pelo teto, se for para o servidor; um
   de nuvem lança-se logo.
-- As sessões do lote que entrou podem ser arquivadas: decide-se no
-  `/metodo:fecho`, como hoje.
+- As sessões do lote que entrou arquivam-se pela regra de «Arquivar as
+  filhas» (passo 5, spec 054).
 
 O lançador tem de continuar vivo para isto: arquivá-lo deixa os itens em
 espera por lançar. Por isso, quando o `/metodo:fecho` corre neste lançador,
@@ -789,14 +874,25 @@ Quando **todas** as sessões do lote avisaram (o resumo chega por
 `send_message`), o lançador, no clone do repo (o worktree no servidor; o clone
 do contentor na nuvem, que é o da sessão ou se acrescenta com `add_repo`):
 
-1. `git fetch`, escolhe a branch de integração e faz `git merge` de cada
-   branch das sessões, **uma de cada vez, pela ordem da lista**. A branch é a
+1. Antes do primeiro `git merge` de cada lote, corre
+   `python3 <plugin>/hooks/estado-da-sessao.py --juntar <letra do lote>`, uma
+   vez por lote (o título passa a `<nome> LANÇADOR 🧩 a juntar`). `<plugin>` é
+   a pasta do plugin, a que fica duas acima desta skill (`../..` da pasta
+   dela), por caminho absoluto: o comando corre no clone do repo, onde
+   `../../hooks/` não existe.
+   `git fetch`, escolhe a branch de integração e faz `git merge` de cada
+   branch das sessões, **uma de cada vez, pela ordem da lista**. Só se junta
+   um lote quando o repo não tem outro aberto (spec 055): se a PR do lote
+   anterior do mesmo repo ainda não fundiu, as sessões deste entregam e
+   esperam, e a junção começa quando ela fundir. A branch é a
    branch de desenvolvimento fixa da sessão do lançador, quando as instruções
    da sessão dizem em que branch trabalhar (sessão de nuvem), recomeçada a
    partir da `origin/main` atualizada se já tem um lote fundido (o que pede
-   `git push --force-with-lease`, que só leva história já fundida; e se essa
-   branch ainda tem uma PR de lote aberta, não se reutiliza: usa-se
-   `lote/<data>-<letra>`). Sem branch fixa, `lote/<AAAA-MM-DD>-<letra>` (`lote/2026-11-29-a`), a partir da
+   `git push --force-with-lease`, que só leva história já fundida). Com um só
+   lote aberto por repo, a branch fixa nunca tem duas PRs de lote ao mesmo
+   tempo; se mesmo assim tiver uma aberta (um lote de antes desta regra), não
+   se reutiliza: usa-se `lote/<data>-<letra>`. Sem branch fixa,
+   `lote/<AAAA-MM-DD>-<letra>` (`lote/2026-11-29-a`), a partir da
    `origin/main` atualizada (spec 047);
 2. resolve ele os conflitos entre features. Se a resolução obrigar a decidir
    comportamento (e não só a juntar linhas), pergunta-se a ele em
@@ -939,12 +1035,16 @@ se o disser. Ele corrige como na primeira lista
 (`tira o 3 do lote`, `3 servidor`, `3 sem preview`, `2 espera pelo lote A`…) e
 só depois se lança.
 
-Os quatro casos, com o que a linha diz e o que acontece:
+O caso de cada item sai das regras de «A que lote vai cada item» (passo 3,
+«Lotes»), pela mesma ordem. Os casos, com o que a linha diz e o que acontece:
 
-- **independente** do que está a correr (`· independente`) → um lote novo, ou
-  uma sessão fora de lote se for um item só, **em paralelo** com o que corre.
-  Quem fundir primeiro entra; o outro, ao atualizar com a `main`, volta a
-  verificar (o invariante do passo 7 trata disto, sem aviso especial).
+- **independente** do que está a correr → **enche o lote do repo que ainda não
+  começou a juntar** (`· enche o lote B`), ou, se partilha ficheiros com um
+  item dele, entra nesse (`· mesmos ficheiros que o 2`). Sem lote por juntar
+  (o único do repo já está a juntar ou tem a PR aberta), abre-se o lote
+  seguinte desse repo: as sessões arrancam já, **em paralelo**, e só a junção
+  espera que o lote aberto funda (spec 055). Num repo sem lote aberto, é um
+  lote novo, mesmo de um só item.
 - **depende** de um lote a correr (`· depende do lote A`) → lote novo
   `(espera pelo lote A)`: arranca sozinho quando o A funde (passo 6, já existe).
 - **correção a algo que um lote a correr criou** (`· junta-se ao lote A`) →
@@ -957,7 +1057,10 @@ Os quatro casos, com o que a linha diz e o que acontece:
   lote a correr: o item cai em «independente».
 - **bug urgente** (`· urgente`) → fora de lote, com PR própria e pequena (e a
   versão sobe nela, como em qualquer sessão fora de lote). Os lotes apanham-no
-  quando atualizarem com a `main` (passo 1 do invariante).
+  quando atualizarem com a `main` (passo 1 do invariante). Corre em paralelo
+  com a PR do lote aberto. Quem fundir primeiro entra; o outro, ao atualizar
+  com a `main`, volta a verificar (o invariante do passo 7 trata disto, sem
+  aviso especial).
 
 O lançador decide o caso pelo texto do item e pelo que corre (os lotes, as
 branches e PRs das sessões: `list_sessions`, as PRs abertas); **na dúvida

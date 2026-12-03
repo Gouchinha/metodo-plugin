@@ -10,6 +10,9 @@ Depois do nome da regra dos nomes (ÁS, MONEY 2…), o nome mostra:
    🐞 bug          — /metodo:depurar;
    🔨 US ou 🔨USn/m — /metodo:us (com o número quando declarado, ver --us);
    🔍 revisão      — /metodo:pr, /code-review ou /security-review.
+   📦 entregue     — (053) numa sessão de lote, o `send_message` ao lançador: entregou e espera.
+                     A PR do lote (a que contém o commit da sessão) conta como da sessão e o
+                     estado dela dá lugar a este.
    Abrir ou fundir uma PR acaba a fase (volta a mostrar-se o estado das PRs);
    /metodo:fecho também a acaba, sem pôr nada em vez dela. 🔍 revisão também
    não conta quando a sessão já não tem nenhuma PR aberta e pelo menos uma
@@ -65,6 +68,10 @@ outra sessão, ou não refeita num resume), usa a guardada, sem nunca criar a re
 
 Falhar nunca trava a mensagem nem a chamada. Testes:
 testar_estado_da_sessao.py, ao lado.
+
+`estado-da-sessao.py --juntar <lote>` (053): o lançador corre-o antes do primeiro `git merge` de
+cada lote; o PostToolUse desse Bash põe a fase 🧩 a juntar, que a PR aberta acaba (passa ao estado
+das PRs). Só conta a invocação sozinha num segmento do comando (um grep que a mencione não).
 
 Modo de linha de comando, sem stdin: `estado-da-sessao.py --us <n>/<total>`
 imprime uma linha e sai 0 — é o Claude quem o corre no início de cada User
@@ -122,6 +129,8 @@ CRIA_PR = re.compile(r"\bgh\s+pr\s+create\b")
 US_DECLARADO = re.compile(r"estado-da-sessao\.py[\"']?\s+--us\s+(\d+)/(\d+)")
 # só a invocação, sozinha num segmento do comando: um grep ou um commit que a mencione não conta
 LANCADOR_DECLARADO = re.compile(r"^\s*python3?\s+[\"']?[^\"'\s]*estado-da-sessao\.py[\"']?\s+--lancador\s*$")
+# só a invocação, sozinha num segmento do comando (o caminho pode vir entre aspas ou plicas)
+JUNTAR_DECLARADO = re.compile(r"^\s*python3?\s+[\"']?[^\"'\s]*estado-da-sessao\.py[\"']?\s+--juntar\s+\S+\s*$")
 SUFIXO_LANCADOR = "LANÇADOR"
 # o nome que o Claude deu a uma sessão de nuvem aberta à mão (nome-da-sessao.py, spec 035 US5),
 # com o nome entre aspas ou plicas, sozinho num segmento do comando
@@ -130,6 +139,11 @@ NOME_DECLARADO = re.compile(
 # 041: a linha que o /metodo:lancador põe no prompt de cada sessão que lança, sozinha
 NOME_LANCADA = re.compile(r"^Nome da sessão: «([^«»\r\n]+)»[ \t\r]*$", re.MULTILINE)
 RESERVA_S = 120  # como no nome-da-sessao.py: uma reserva recente conta como viva
+# 055: o lote de uma sessão lançada. O prompt do lancar.py diz «Fazes parte do **lote X**»; a mensagem
+# que o lançador manda para mudar de lote tem, no início de uma linha, «Passas ao **lote Y**» ou «Sais do lote»
+# (o envelope do send_message fica noutra linha; uma frase citada a meio de uma linha não conta).
+LETRA_NO_PROMPT = re.compile(r"^Fazes parte do \*\*lote ([A-Z]{1,2})\*\*", re.MULTILINE)
+LOTE_MUDADO = re.compile(r"^[ \t]*(?:Passas ao \*\*lote ([A-Z]{1,2})\*\*|(Sais do lote))", re.MULTILINE)
 # 051: o modo de uma sessão lançada para uma ideia vai no fim do título, a seguir ao estado
 IDEIA_LANCADA = re.compile(r"^Começa por `/metodo:ideia`", re.MULTILINE)
 SIMBOLOS_DO_MODO = {"seguido": "⏩", "ciclo": "⏸"}
@@ -140,6 +154,8 @@ MODO_NO_TEXTO = re.compile(
     re.IGNORECASE | re.MULTILINE)
 MODO_NO_ROTULO = re.compile(r"\[(seguido|ciclo)\]", re.IGNORECASE)  # o rótulo da opção do seletor (skill ideia)
 MODO_DA_SESSAO = re.compile(r"--sessao\s+modo=(seguido|ciclo)(?!\w)")  # o que `escolhas.py guardar … --so-sessao` imprime
+# 053: o que o lancar.py põe no prompt de uma sessão de lote: o lote e o id do lançador
+LOTE_NO_PROMPT = re.compile(r"Fazes parte do \*\*lote ([^*\s]+)\*\*.*?o lançador é a sessão `(session_[\w-]+)`", re.DOTALL)
 COMANDO_MAO = re.compile(r"<command-name>/([\w:-]+)</command-name>")
 SEPARADORES = re.compile(r"&&|\|\||[;|\n]")
 # flags do gh pr merge que levam valor
@@ -158,7 +174,9 @@ FASE_SKILL = {
     "security-review": "🔍 revisão",
     "fecho": "",  # acaba a fase, sem pôr nada em vez dela
 }
-FASES_FIXAS = ("💡 triagem", "🐞 bug", "🔨 US", "🔍 revisão")
+FASE_ENTREGUE = "📦 entregue"  # 053: a sessão de lote mandou o que fez ao lançador e espera
+FASE_JUNTAR = "🧩 a juntar"  # 053: o lançador a juntar um lote (declarado com --juntar)
+FASES_FIXAS = ("💡 triagem", "🐞 bug", "🔨 US", "🔍 revisão", FASE_ENTREGUE, FASE_JUNTAR)
 # por prioridade: a de implementação ganha à de docs no mesmo degrau, e aberta ganha a fundida (spec 013)
 ESTADOS_PR = ("🔴 CI vermelho", "🔵 PR aberto", "📄 PR docs", "🧪 testar", "✅ merged", "✅ docs merged")
 ESTADO_ARQUIVAR = "🏁 arquivar"  # posto à mão pelo /metodo:fecho (spec 020)
@@ -386,22 +404,30 @@ def fase_por_skill(skill):
     return FASE_SKILL.get(nome_basico_skill(skill), SEM_MUDANCA)
 
 
-def evento_fase(nome, entrada):
-    """A fase nova por causa de uma chamada a ferramenta, ou SEM_MUDANCA."""
+def evento_fase(nome, entrada, lancador=None):
+    """A fase nova por causa de uma chamada a ferramenta, ou SEM_MUDANCA. Com o id do lançador (sessão
+    de lote), um `send_message` para ele é a entrega (053)."""
     entrada = entrada or {}
+    if lancador and nome.endswith("send_message"):
+        return FASE_ENTREGUE if entrada.get("session_id") == lancador else SEM_MUDANCA
     if nome == "Skill":
         return fase_por_skill(entrada.get("skill"))
     if nome == "Bash":
-        m = US_DECLARADO.search(entrada.get("command") or "")
+        comando = entrada.get("command") or ""
+        m = US_DECLARADO.search(comando)
         if m:
             return f"🔨 US{m.group(1)}/{m.group(2)}"
+        if any(JUNTAR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
+            return FASE_JUNTAR
         return SEM_MUDANCA
     return SEM_MUDANCA
 
 
-def varrer_transcript(caminho, cwd, resolvidos):
-    """(urls das PRs, fase final), do transcript todo, por ordem — o último evento ganha."""
-    chamadas, prs, fase = {}, set(), ""
+def varrer_transcript(caminho, cwd, resolvidos, lancador=None):
+    """(urls das PRs, fase final, se houve entrega), do transcript todo, por ordem — o último evento
+    ganha. `lancador` é o id do lançador numa sessão de lote (053), None fora dela; a entrega é um
+    `send_message` para ele."""
+    chamadas, prs, fase, entregou = {}, set(), "", False
     with open(caminho, encoding="utf-8", errors="replace") as f:
         for l in f:
             try:
@@ -424,9 +450,10 @@ def varrer_transcript(caminho, cwd, resolvidos):
                 if b.get("type") == "tool_use":
                     nome_f, entrada_f = b.get("name") or "", b.get("input")
                     chamadas[b.get("id")] = (nome_f, entrada_f)
-                    nova = evento_fase(nome_f, entrada_f)
+                    nova = evento_fase(nome_f, entrada_f, lancador)
                     if nova is not SEM_MUDANCA:
                         fase = nova
+                    entregou = entregou or nova == FASE_ENTREGUE
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in chamadas:
                     # mesmo com erro: o "already exists" do gh pr create traz o URL da PR
                     nome_f, entrada_f = chamadas[b["tool_use_id"]]
@@ -434,7 +461,7 @@ def varrer_transcript(caminho, cwd, resolvidos):
                     if urls:
                         fase = ""  # abrir ou fundir uma PR acaba a fase
                     prs |= urls
-    return prs, fase
+    return prs, fase, entregou
 
 
 def ha_para_testar(corpo):
@@ -530,9 +557,39 @@ def revisao_escondida_pelo_merge(prs):
     return "MERGED" in estados and "OPEN" not in estados
 
 
-def estado_atual(fase, prs):
+def lote_da_sessao(transcript, prompt):
+    """053: o id do lançador quando a primeira mensagem é a de uma sessão de lote (a linha do nome e
+    o texto do lancar.py); senão None."""
+    try:
+        primeira, _ = primeira_mensagem(transcript, prompt)
+    except OSError:
+        return None
+    m = LOTE_NO_PROMPT.search(primeira)
+    return m.group(2) if m and NOME_LANCADA.search(primeira) else None
+
+
+def pr_do_lote(pasta):
+    """053: o URL da PR do lote — a que contém o commit desta sessão (`gh api …/commits/<sha>/pulls`:
+    as abertas e, depois de fundido na main, a PR fundida que o trouxe). A branch do lançador é fixa e
+    serve vários lotes, por isso não se procura pela branch. Ignora as PRs da branch da própria sessão;
+    a aberta ganha, senão a de número maior. None se não há, ou se o GitHub (ou o sha) falhou."""
+    try:
+        gh = gh_api()
+        propria = gh.ramo_atual(pasta)
+        candidatas = [p for p in gh.prs_do_commit(gh.repo_de(pasta), gh.sha_atual(pasta), pasta)
+                      if p.get("html_url") and (p.get("head") or {}).get("ref") != propria]
+    except Exception:  # noqa: BLE001 — um gh_api partido não trava o estado
+        return None
+    abertas = [p for p in candidatas if p.get("state") == "open"]
+    escolhida = max(abertas or candidatas, key=lambda p: p.get("number") or 0, default=None)
+    return escolhida["html_url"] if escolhida else None
+
+
+def estado_atual(fase, prs, lote_pr=None):
     if fase == "🔍 revisão" and revisao_escondida_pelo_merge(prs):
         fase = ""
+    if fase == FASE_ENTREGUE and lote_pr in prs and estado_da_pr(prs[lote_pr]):
+        fase = ""  # a PR do lote encontrada: o estado dela dá lugar à entrega
     return fase or estado_de(prs)
 
 
@@ -541,9 +598,20 @@ def estado_conhecido(txt):
             or bool(US_COM_NUMERO.fullmatch(txt)))
 
 
-def da_regra(titulo, nome):
+def da_regra(titulo, nome, letra=""):
     """O título é o nome da regra, sozinho ou seguido de um estado conhecido, e (051) de um
-    símbolo do modo no fim."""
+    símbolo do modo e (055) da letra do lote no fim. A letra só se tira se a sessão tem uma (`letra`
+    não vazia) e o título acaba exatamente em " " + letra: sem lote, «Corrigir CI» é dado à mão. Um nome
+    que acaba numa letra sozinha («Plano B») conta tal como está."""
+    if _da_regra_sem_letra(titulo, nome):
+        return True
+    fim = " " + letra
+    if not letra or not (titulo or "").endswith(fim):
+        return False
+    return _da_regra_sem_letra(titulo[:-len(fim)], nome)
+
+
+def _da_regra_sem_letra(titulo, nome):
     for simbolo in SIMBOLOS_DO_MODO.values():
         if titulo and titulo.endswith(" " + simbolo):
             titulo = titulo[:-len(simbolo) - 1]
@@ -663,6 +731,40 @@ def simbolo_do_modo(transcript, prompt):
     return SIMBOLOS_DO_MODO.get(modo_no_transcript(transcript, prompt), "")
 
 
+def letra_do_lote(transcript, prompt):
+    """055: a letra do lote («C»), ou «» se a sessão não for de lote. Só conta numa sessão lançada (a
+    primeira mensagem tem a linha do nome): começa pela do «Fazes parte do **lote X**» da primeira
+    mensagem; depois, em cada mensagem dele e no prompt de agora (o mais recente), a última linha
+    «Passas ao **lote Y**» (letra nova) ou «Sais do lote» (sem letra) manda. O texto do Claude e os
+    resultados das ferramentas não contam."""
+    try:
+        primeira, _ = primeira_mensagem(transcript, prompt)
+    except OSError:
+        return ""
+    if not NOME_LANCADA.search(primeira):
+        return ""
+    m = LETRA_NO_PROMPT.search(primeira)
+    letra = m.group(1) if m else ""
+    mensagens = []
+    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
+        try:
+            with open(transcript, encoding="utf-8", errors="replace") as f:
+                for linha in f:
+                    try:
+                        d = json.loads(linha)
+                    except ValueError:
+                        continue
+                    if mensagem_humana(d):
+                        mensagens.append(texto_humano(d))
+        except OSError:
+            pass
+    mensagens.append(prompt or "")
+    for txt in mensagens:
+        for m in LOTE_MUDADO.finditer(txt):
+            letra = m.group(1) or ""
+    return letra
+
+
 def tornar_lancada(sess, transcript, prompt):
     """041: numa sessão lançada, troca a reserva para o nome da ideia (a linha
     "Nome da sessão: «…»" da primeira mensagem), com número se já houver outra viva com ele.
@@ -703,9 +805,9 @@ def tornar_lancada(sess, transcript, prompt):
         return nome, r["antes"], primeira
 
 
-def com_sufixo(nome, estado, simbolo):
-    """O título: o nome, o estado (se houver) e o símbolo do modo (se houver)."""
-    return " ".join(p for p in (nome, estado, simbolo) if p)
+def com_sufixo(nome, estado, simbolo, letra=""):
+    """O título: o nome, o estado (se houver), o símbolo do modo (se houver) e a letra do lote (se houver)."""
+    return " ".join(p for p in (nome, estado, simbolo, letra) if p)
 
 
 def se_for(nome, antes=None):
@@ -713,10 +815,10 @@ def se_for(nome, antes=None):
     return f'"{nome}" ou "{antes}"' if antes else f'"{nome}"'
 
 
-def pedido_para_a_app(nome, estado, antes=None, simbolo=""):
-    novo = com_sufixo(nome, estado, simbolo)
+def pedido_para_a_app(nome, estado, antes=None, simbolo="", letra=""):
+    novo = com_sufixo(nome, estado, simbolo, letra)
     estados_texto = ", ".join((*FASES_FIXAS, "🔨 US<n>/<m>", *ESTADOS_PR, ESTADO_ARQUIVAR, *ESTADOS_ANTIGOS))
-    estados_texto += ", e o título pode acabar em ⏩ ou ⏸ (o modo da sessão)"
+    estados_texto += ", e o título pode acabar em ⏩ ou ⏸ (o modo da sessão) e na letra do lote (A, B…)"
     return (
         f'Estado desta sessão: {estado or "sem estado"}. O nome dela pela regra dos nomes '
         f'é "{nome}". Antes de responderes, lê o título atual com '
@@ -727,9 +829,9 @@ def pedido_para_a_app(nome, estado, antes=None, simbolo=""):
     )
 
 
-def pedido_lancada(nome, estado, simbolo=""):
+def pedido_lancada(nome, estado, simbolo="", letra=""):
     """041, primeira mensagem: põe o nome sem olhar para o título (ninguém lhe deu nome à mão ainda)."""
-    novo = com_sufixo(nome, estado, simbolo)
+    novo = com_sufixo(nome, estado, simbolo, letra)
     return (
         f'Esta sessão foi lançada pelo /metodo:lancador: o nome dela pela regra dos nomes é "{nome}", '
         "e substitui o nome do pedido de arranque. Antes de responderes, muda o título com "
@@ -757,7 +859,8 @@ def pedido_lancador_sem_nome():
     return (
         f'Esta sessão passou a lançador, mas o hook não tem o nome dela. Lê o título atual com '
         "mcp__claude-code-remote__get_session (sem argumentos; dá também o session_id). Se tiver um "
-        f"estado no fim ({estados_texto}), tira-o: o nome é o que vem antes dele. Se o nome não acabar "
+        f"estado no fim ({estados_texto}), ou um símbolo do modo (⏩ ou ⏸) ou a letra do lote (uma ou duas "
+        "maiúsculas no fim do título, a seguir ao nome, ao estado ou ao símbolo do modo, numa sessão de lote), tira-os: o nome é o que vem antes deles. Se o nome não acabar "
         f'já em " {SUFIXO_LANCADOR}", muda o título com set_session_title para "<o nome> {SUFIXO_LANCADOR}". '
         f'Depois corre no Bash `python3 "{script}" --nome "<o título novo, sem estado>"`, para o hook '
         "guardar o nome e os estados passarem a chegar ao título. Não o menciones na resposta."
@@ -769,10 +872,10 @@ def relevante_para_post_tool_use(nome, entrada, cwd):
     if nome == "Bash":
         comando = entrada.get("command") or ""
         return bool(cria_pr(comando, cwd) or "merge" in comando or push_para_a_main(comando, cwd)
-                    or US_DECLARADO.search(comando))
+                    or US_DECLARADO.search(comando) or evento_fase("Bash", entrada) == FASE_JUNTAR)
     if nome == "Skill":
         return fase_por_skill(entrada.get("skill")) is not SEM_MUDANCA
-    return nome.endswith(("create_pull_request", "merge_pull_request"))
+    return nome.endswith(("create_pull_request", "merge_pull_request", "send_message"))
 
 
 @contextlib.contextmanager
@@ -865,19 +968,31 @@ def tratar_estado(evento, entrada):
             novas_viva = prs_da_chamada(nome_f, entrada_f, resultado_f, cwd, resolvidos)
 
         transcript = entrada.get("transcript_path") or ""
-        urls_transcript, fase = set(), ""
+        urls_transcript, fase, entregou = set(), "", False
+        lancador = None
         if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-            urls_transcript, fase = varrer_transcript(transcript, cwd, resolvidos)
+            lancador = lote_da_sessao(transcript, entrada.get("prompt") or "")
+            urls_transcript, fase, entregou = varrer_transcript(transcript, cwd, resolvidos, lancador)
 
         if evento == "PostToolUse":
             # a própria chamada pode ainda não estar no transcript: é o último evento
-            nova_fase = evento_fase(nome_f, entrada_f)
+            nova_fase = evento_fase(nome_f, entrada_f, lancador)
             if nova_fase is not SEM_MUDANCA:
                 fase = nova_fase
+            entregou = entregou or nova_fase == FASE_ENTREGUE
             if novas_viva:
                 fase = ""  # abrir ou fundir uma PR acaba a fase
 
         novas = novas_viva | urls_transcript
+        # 053: a PR do lote (a que contém o commit da sessão) conta como da sessão; depois de uma
+        # entrega procura-se enquanto não houver uma, ou se a guardada foi fechada sem merge
+        lote_pr = guardado.get("lote_pr")
+        if entregou and (not lote_pr or prs.get(lote_pr, {}).get("state") == "CLOSED"):
+            lote_pr = pr_do_lote(cwd) or lote_pr
+            if lote_pr:
+                guardado["lote_pr"] = lote_pr
+        if lote_pr:
+            novas = novas | {lote_pr}
         por_ver = [u for u in novas | set(prs) if falta_consultar(prs.get(u, {}))]
         if por_ver:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
@@ -891,20 +1006,26 @@ def tratar_estado(evento, entrada):
         r = reserva_ou_guardada(sess, guardado)
         nome = r.get("nome")
         if nome:
-            estado = estado_atual(fase, prs)
+            estado = estado_atual(fase, prs, lote_pr)
             simbolo = simbolo_do_modo(transcript, entrada.get("prompt") or "")
-            sufixo = com_sufixo("", estado, simbolo)  # o que guardamos: estado + símbolo
+            letra = ""
+            if not nome.endswith(" " + SUFIXO_LANCADOR):  # o lançador não leva letra
+                letra = letra_do_lote(transcript, entrada.get("prompt") or "")
+            sufixo = com_sufixo("", estado, simbolo, letra)  # o que guardamos: estado + símbolo + letra
             titulo_cli = entrada.get("session_title")
-            novo = com_sufixo(nome, estado, simbolo)
+            novo = com_sufixo(nome, estado, simbolo, letra)
             antes = r.get("antes")  # o nome de antes do lançador também é da regra
-            da_regra_cli = da_regra(titulo_cli, nome) or bool(antes and da_regra(titulo_cli, antes))
+            # o título pode ainda ter a letra de antes (a app só o muda a seguir a uma mudança de lote)
+            letras = {letra, guardado.get("letra", "")}
+            da_regra_cli = any(da_regra(titulo_cli, n, l) for n in (nome, antes) if n for l in letras)
+            guardado["letra"] = letra
             if evento == "UserPromptSubmit" and da_regra_cli and titulo_cli != novo:
                 saida["sessionTitle"] = novo
             if na_app() and lancada and lancada[2]:
-                saida["additionalContext"] = pedido_lancada(nome, estado, simbolo)
+                saida["additionalContext"] = pedido_lancada(nome, estado, simbolo, letra)
                 guardado["app"] = sufixo
             elif na_app() and (lancada or sufixo != guardado.get("app", "")):
-                saida["additionalContext"] = pedido_para_a_app(nome, estado, antes, simbolo)
+                saida["additionalContext"] = pedido_para_a_app(nome, estado, antes, simbolo, letra)
                 guardado["app"] = sufixo
 
         guardado["prs"], guardado["resolvidos"] = prs, resolvidos
@@ -942,6 +1063,15 @@ def modo_us(arg):
     return 0
 
 
+def modo_juntar(arg):
+    lote = (arg or "").strip()
+    if not lote:
+        print("estado-da-sessao: --juntar pede a letra do lote", file=sys.stderr)
+        return 1
+    print(f"Estado: {FASE_JUNTAR} o lote {lote} — o nome da sessão muda a seguir.")
+    return 0
+
+
 def modo_nome(arg):
     if not (arg or "").strip():
         print("estado-da-sessao: --nome pede o nome da sessão", file=sys.stderr)
@@ -961,6 +1091,8 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--us":
         sys.exit(modo_us(sys.argv[2] if len(sys.argv) > 2 else None))
+    if len(sys.argv) > 1 and sys.argv[1] == "--juntar":
+        sys.exit(modo_juntar(sys.argv[2] if len(sys.argv) > 2 else None))
     if len(sys.argv) > 1 and sys.argv[1] == "--nome":
         sys.exit(modo_nome(sys.argv[2] if len(sys.argv) > 2 else None))
     if len(sys.argv) > 1 and sys.argv[1] == "--lancador":

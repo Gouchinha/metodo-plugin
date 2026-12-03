@@ -3,6 +3,7 @@
 Correr: python3 -m unittest discover -s plugins/metodo/hooks -p 'testar_*.py'
 """
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
@@ -21,7 +22,10 @@ URL = "https://github.com/Gouchinha/moneymanager/pull/{}"
 # (GraphQL, recusado lá) sai com erro e fica registado, e um teste falha por isso (ver sem_gh_pr).
 # Os dados são os de $GH_PRS, no formato antigo do `gh pr view --json` ({url: {state, body, files,
 # changedFiles, statusCheckRollup}}); o gh de brincar traduz-os para as respostas REST. $GH_ALIAS
-# resolve «pasta:ramo» num URL (as PRs de um ramo). Cada chamada vai para $GH_CHAMADAS.
+# resolve «pasta:ramo» num URL, ou numa lista de URLs (as PRs de um ramo). $GH_COMMITS
+# resolve um sha na lista de URLs das PRs que o contêm (repos/<d>/<r>/commits/<sha>/pulls); um sha que lá
+# não esteja dá erro, como o 422 do GitHub. Um «head_ref» opcional nos dados da PR responde ao head.ref.
+# Cada chamada vai para $GH_CHAMADAS.
 GH = """#!/usr/bin/env python3
 import json, os, re, sys
 from urllib.parse import parse_qs
@@ -39,18 +43,23 @@ def pr_rest(url, dados):
     n = int(url.rsplit("/", 1)[1])
     return {"number": n, "html_url": url, "state": "open" if dados["state"] == "OPEN" else "closed",
             "merged": dados["state"] == "MERGED", "body": dados.get("body"),
-            "changed_files": dados.get("changedFiles"), "head": {"sha": f"sha{n}"}}
+            "changed_files": dados.get("changedFiles"), "head": {"sha": f"sha{n}", "ref": dados.get("head_ref", "claude/outra")}}
 
 
+m = re.fullmatch(r"repos/([\\w.-]+)/([\\w.-]+)/commits/(\\w+)/pulls", caminho)
+if m:  # as PRs que contêm um commit
+    urls = json.load(open(os.environ["GH_COMMITS"])).get(m.group(3))
+    if urls is None:
+        sys.exit(1)
+    print(json.dumps([pr_rest(u, prs.get(u, {"state": "OPEN"})) for u in urls]))
+    sys.exit(0)
 m = re.fullmatch(r"repos/([\\w.-]+)/([\\w.-]+)/pulls", caminho)
 if m:  # as PRs de um ramo: head=dono:ramo
     ramo = parse_qs(consulta).get("head", [":"])[0].split(":", 1)[1]
     aliases = json.load(open(os.environ["GH_ALIAS"]))
-    url = aliases.get(os.path.basename(os.getcwd()) + ":" + ramo)
-    if not url:
-        print("[]")
-    else:
-        print(json.dumps([pr_rest(url, prs.get(url, {"state": "OPEN"}))]))
+    urls = aliases.get(os.path.basename(os.getcwd()) + ":" + ramo) or []
+    urls = [urls] if isinstance(urls, str) else urls  # um URL, ou uma lista (várias PRs do mesmo ramo)
+    print(json.dumps([pr_rest(u, prs.get(u, {"state": "OPEN"})) for u in urls]))
     sys.exit(0)
 m = re.fullmatch(r"repos/([\\w.-]+)/([\\w.-]+)/pulls/(\\d+)(/files)?", caminho)
 if m:
@@ -132,7 +141,10 @@ def pr_criada(n):
     return bash("git push -u origin x && gh pr create --title t --body-file b", URL.format(n))
 
 
-class Hook(unittest.TestCase):
+class Base(unittest.TestCase):
+    """O setUp e os helpers partilhados (sem testes)."""
+    NOME = "Nome da sessão: «Títulos das lançadas»"
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -149,6 +161,8 @@ class Hook(unittest.TestCase):
         self.prs({})
         self.ficheiro_runs = os.path.join(self.tmp, "runs.json")
         self.runs({})
+        self.ficheiro_commits = os.path.join(self.tmp, "commits.json")
+        self.commits({})
         self.ficheiro_alias = os.path.join(self.tmp, "alias.json")
         self.aliases({})
         self.nomes = os.path.join(self.tmp, "nomes-das-sessoes.json")
@@ -162,7 +176,7 @@ class Hook(unittest.TestCase):
         base = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_REMOTE")}
         self.env = dict(base, PATH=bin_ + os.pathsep + os.environ["PATH"],
                         CLAUDE_CONFIG_DIR=self.tmp, GH_PRS=self.ficheiro_prs, GH_RUNS=self.ficheiro_runs,
-                        GH_CHAMADAS=self.chamadas, GH_ALIAS=self.ficheiro_alias, NOMES_ESTADO=self.nomes,
+                        GH_CHAMADAS=self.chamadas, GH_ALIAS=self.ficheiro_alias, GH_COMMITS=self.ficheiro_commits, NOMES_ESTADO=self.nomes,
                         CLAUDE_CODE_ENVIRONMENT_KIND="bridge")
 
     def sem_gh_pr(self):
@@ -188,6 +202,11 @@ class Hook(unittest.TestCase):
     def runs(self, mapa):
         """mapa = {sha: [{"status": ...}, ...]}"""
         with open(self.ficheiro_runs, "w") as f:
+            json.dump(mapa, f)
+
+    def commits(self, mapa):
+        """mapa = {sha: [url das PRs que contêm o commit]}"""
+        with open(self.ficheiro_commits, "w") as f:
             json.dump(mapa, f)
 
     def aliases(self, mapa):
@@ -237,6 +256,12 @@ class Hook(unittest.TestCase):
         with open(self.chamadas) as f:
             return [l for l in f.read().splitlines() if l]
 
+    def reservas(self):
+        with open(self.nomes) as f:
+            return json.load(f)
+
+
+class Hook(Base):
     # --- o estado ---
 
     def test_sem_prs_nao_diz_nada(self):
@@ -925,10 +950,6 @@ class Hook(unittest.TestCase):
 
     LANCAR = "python3 ../../hooks/estado-da-sessao.py --lancador"
 
-    def reservas(self):
-        with open(self.nomes) as f:
-            return json.load(f)
-
     def test_lancador_cli(self):
         r = subprocess.run([sys.executable, HOOK, "--lancador"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
@@ -1015,9 +1036,8 @@ class Hook(unittest.TestCase):
 
     # --- 041: a sessão lançada fica com o nome da ideia ---
 
-    NOME = "Nome da sessão: «Títulos das lançadas»"
     PROMPT_LANCADO = ("Item (ideia de 2026-11-29, do ideias.md):\n\n«corrigir os títulos»\n\n"
-                      + NOME + "\n\nComeça por /metodo:ideia.")
+                      + Base.NOME + "\n\nComeça por /metodo:ideia.")
 
     def primeira(self, linhas=(), prompt=PROMPT_LANCADO, titulo="MONEY 2", app=True):
         return self.correr({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
@@ -1293,6 +1313,233 @@ class Hook(unittest.TestCase):
         for titulo in ("X qualquer ⏩", "X ⏩ ⏸", "X 🔵 PR aberto ⏩ ⏸", "Y ⏩", "X⏩", "X 💡 triagem ⏩ e mais"):
             self.assertFalse(es.da_regra(titulo, "X"), titulo)
 
+    # --- 055 US3/US4: a letra do lote no fim do título ---
+
+    def lote(self, letra="C", comeca="/metodo:us", modo="seguido"):
+        """Um prompt como o do lancar.py para uma sessão de lote: o nome, o modo, a linha do lote."""
+        return (f"> Item (spec 055)\n\n{self.NOME}\n\nModo: {modo} · Merge: dele · Ronda: não\n\n"
+                f"Fazes parte do **lote {letra}** (uma só PR e uma só CI para várias features do mesmo repo).\n\n"
+                f"Começa por `{comeca}`. O modo é `{modo}`.")
+
+    def modulo(self):
+        spec = importlib.util.spec_from_file_location("estado_da_sessao", HOOK)
+        es = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(es)
+        return es
+
+    def test_055_lote_numa_spec_sem_modo_leva_a_letra_a_seguir_ao_estado(self):
+        p = self.lote("C")
+        saida = self.primeira([humano(p), *skill("metodo:us")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US C")
+        self.assertIn('"Títulos das lançadas 🔨 US C"', saida.get("additionalContext", ""))
+
+    def test_055_lote_com_bug_leva_a_letra_no_fim(self):
+        p = self.lote("C", "/metodo:depurar")
+        saida = self.primeira([humano(p), *skill("metodo:depurar")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🐞 bug C")
+
+    def test_055_ideia_em_seguido_no_lote_leva_o_simbolo_e_depois_a_letra(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        saida = self.primeira([humano(p), *skill("metodo:ideia")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 💡 triagem ⏩ C")
+
+    def test_055_lote_sem_estado_leva_so_a_letra_e_o_pedido_de_arranque_tambem(self):
+        saida = self.primeira(prompt=self.lote("C"))
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas C")
+        self.assertIn('"Títulos das lançadas C"', saida.get("additionalContext", ""))
+
+    def test_055_letra_de_duas_maiusculas(self):
+        saida = self.primeira(prompt=self.lote("AB"))
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas AB")
+
+    def test_055_lancada_fora_de_lote_nao_leva_letra(self):
+        p = self.prompt_lancado("/metodo:us")
+        saida = self.primeira([humano(p), *skill("metodo:us")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US")
+
+    def test_055_sessao_aberta_a_mao_com_o_texto_do_lote_depois_nao_leva_letra(self):
+        saida = self.mensagem([humano("olá"), humano(self.lote("C")), *skill("metodo:us")])
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 🔨 US")
+
+    def test_055_lancada_fora_de_lote_com_o_texto_do_lote_depois_nao_leva_letra(self):
+        p = self.prompt_lancado("/metodo:us")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Fazes parte do **lote B**"), *skill("metodo:us")],
+                              titulo="Títulos das lançadas")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US")
+
+    def test_055_o_item_citado_com_a_frase_do_lote_nao_da_letra_a_uma_lancada_fora_de_lote(self):
+        p = ("> Item (spec 055)\n> Fazes parte do **lote B** (texto citado do item)\n\n"
+             f"{self.NOME}\n\nModo: seguido · Merge: dele · Ronda: não\n\n"
+             "Começa por `/metodo:us`. O modo é `seguido`.")
+        saida = self.primeira([humano(p), *skill("metodo:us")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US")
+
+    def test_055_o_lancador_nao_leva_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        self.depois_de(self.LANCAR, "...")
+        saida = self.mensagem([humano(p), resposta("ok")], titulo="Títulos das lançadas")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas LANÇADOR")
+
+    def test_055_passas_ao_lote_numa_mensagem_seguinte_muda_a_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Passas ao **lote B**\n\nO resumo vai para o lançador.")],
+                              titulo="Títulos das lançadas C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas B")
+
+    def test_055_passas_ao_lote_no_prompt_de_agora_muda_a_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.correr({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
+                             "transcript_path": self.transcript([humano(p), resposta("ok")]), "cwd": self.repo,
+                             "prompt": "Passas ao **lote D**", "session_title": "Títulos das lançadas C"})
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas D")
+
+    def test_055_sais_do_lote_tira_a_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Sais do lote\n\nAbres tu a PR.")],
+                              titulo="Títulos das lançadas C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas")
+
+    def test_055_a_ultima_linha_manda(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        linhas = [humano(p), humano("Passas ao **lote B**"), humano("Sais do lote"), humano("Passas ao **lote D**\ne depois\nPassas ao **lote E**")]
+        saida = self.mensagem(linhas, titulo="Títulos das lançadas C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas E")
+        saida = self.mensagem([*linhas, humano("Sais do lote")], titulo="Títulos das lançadas E")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas")
+
+    def test_055_a_linha_tem_de_comecar_por_passas_ou_sais(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), humano("ele disse: Passas ao **lote B** e Sais do lote")],
+                              titulo="Títulos das lançadas C")
+        self.assertEqual(saida, {})
+
+    def test_055_passas_ao_lote_com_o_envelope_noutra_linha_conta(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        msg = '<cross-session-message from="session_X">\nPassas ao **lote B**.\n</cross-session-message>'
+        saida = self.mensagem([humano(p), humano(msg)], titulo="Títulos das lançadas C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas B")
+
+    def test_055_a_frase_na_mesma_linha_do_envelope_ou_citada_nao_conta(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        for txt in ("[de session_X] Passas ao **lote B**.", '<cross-session-message from="x">Passas ao **lote D**.',
+                    "`Passas ao **lote B**.`", "- Passas ao **lote B**.", "> Passas ao **lote B**.",
+                    "ele disse: Passas ao **lote B**"):
+            self.assertEqual(self.mensagem([humano(p), humano(txt)], titulo="Títulos das lançadas C"), {}, txt)
+
+    def test_055_passas_ao_lote_a_meio_de_uma_frase_nao_conta(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        for txt in ("ele disse que passas ao **lote B**", "ele disse que Passas ao **lote B**",
+                    "passas ao **lote B**", "disse Passas ao **lote B** hoje"):
+            self.assertEqual(self.mensagem([humano(p), humano(txt)], titulo="Títulos das lançadas C"), {}, txt)
+
+    def test_055_o_texto_do_assistente_nao_muda_a_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("Passas ao **lote B**\nSais do lote")], titulo="Títulos das lançadas C")
+        self.assertEqual(saida, {})
+
+    def test_055_um_resultado_de_ferramenta_nao_muda_a_letra(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        grep = chamada("Bash", {"command": "cat mensagem.txt"}, "Passas ao **lote B**")
+        self.assertEqual(self.mensagem([humano(p), *grep], titulo="Títulos das lançadas C"), {})
+
+    def test_055_lancada_fora_de_lote_que_recebe_passas_ao_lote_passa_a_ter_letra(self):
+        p = self.prompt_lancado("/metodo:us")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Passas ao **lote B**")], titulo="Títulos das lançadas")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas B")
+
+    def test_055_aberta_a_mao_que_recebe_passas_ao_lote_nao_leva_letra(self):
+        saida = self.mensagem([humano("olá"), humano("Passas ao **lote B**")])
+        self.assertNotIn("sessionTitle", saida)
+
+    def test_055_so_a_letra_a_mudar_gera_pedido_a_app(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        self.assertEqual(self.mensagem([humano(p), resposta("ok")], titulo="Títulos das lançadas C"), {})
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Passas ao **lote B**")], titulo="Títulos das lançadas C")
+        self.assertIn('"Títulos das lançadas B"', saida.get("additionalContext", ""))
+        self.assertEqual(self.guardado_app(), "B")
+
+    def guardado_app(self):
+        with open(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json")) as f:
+            return json.load(f).get("app")
+
+    def test_055_titulo_da_regra_com_letra_troca_se_o_estado_mudar(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US C")
+
+    def test_055_titulo_dado_a_mao_com_letra_nao_se_mexe(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas qualquer C")
+        self.assertNotIn("sessionTitle", saida)
+        self.assertIn("foi dado à mão", saida.get("additionalContext", ""))
+
+    def test_055_da_regra_aceita_a_letra_do_lote_no_fim(self):
+        es = self.modulo()
+        for titulo in ("X C", "X ⏩ C", "X 🔵 PR aberto ⏩ C", "X 🔨 US2/6 C", "X 🐞 bug C"):
+            self.assertTrue(es.da_regra(titulo, "X", "C"), titulo)
+        self.assertTrue(es.da_regra("X AB", "X", "AB"))
+        for titulo in ("X C D", "X C ⏩", "X qualquer C", "X c", "X ABC", "X ⏩ C ⏸", "Y C", "X 🔨 US ⏩ D", "X B"):
+            self.assertFalse(es.da_regra(titulo, "X", "C"), titulo)
+
+    def test_055_da_regra_so_tira_a_letra_se_a_sessao_tem_lote(self):
+        es = self.modulo()
+        for titulo in ("X C", "X CI", "X 🔨 US C", "X ⏩ B"):
+            self.assertFalse(es.da_regra(titulo, "X"), titulo)
+            self.assertFalse(es.da_regra(titulo, "X", ""), titulo)
+        self.assertTrue(es.da_regra("X 🔨 US ⏩", "X"))
+
+    def test_055_nome_que_acaba_numa_letra_sozinha_continua_da_regra(self):
+        es = self.modulo()
+        for titulo in ("Plano B", "Plano B 🔨 US", "Plano B ⏩"):
+            self.assertTrue(es.da_regra(titulo, "Plano B"), titulo)
+        for titulo in ("Plano B C", "Plano B 🔨 US C"):
+            self.assertTrue(es.da_regra(titulo, "Plano B", "C"), titulo)
+        self.assertFalse(es.da_regra("Plano B qualquer", "Plano B"))
+        self.assertFalse(es.da_regra("Plano B C", "Plano B"))
+
+    def test_055_titulo_com_duas_maiusculas_dado_a_mao_sem_lote_nao_se_mexe(self):
+        p = self.prompt_lancado("/metodo:us")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas CI")
+        self.assertNotIn("sessionTitle", saida)
+        self.assertIn("foi dado à mão", saida.get("additionalContext", ""))
+
+    def test_055_no_lote_c_a_letra_d_no_titulo_foi_dada_a_mao(self):
+        p = self.lote("C")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas 🔨 US ⏩ D")
+        self.assertNotIn("sessionTitle", saida)
+        self.assertIn("foi dado à mão", saida.get("additionalContext", ""))
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas 🔨 US ⏩ C")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔨 US C")
+
+    def test_055_os_pedidos_a_app_dizem_que_o_titulo_pode_acabar_na_letra_do_lote(self):
+        es = self.modulo()
+        self.assertIn("letra do lote", es.pedido_para_a_app("X", "🔨 US", None, "⏩", "C"))
+        self.assertIn("letra do lote", es.pedido_lancador_sem_nome())
+        self.assertIn("uma ou duas maiúsculas no fim do título, a seguir ao nome, ao estado ou ao símbolo do modo, numa sessão de lote", es.pedido_lancador_sem_nome())
+
+    def test_055_o_pedido_a_app_leva_o_titulo_com_a_letra(self):
+        es = self.modulo()
+        self.assertIn('"X 🔨 US ⏩ C"', es.pedido_para_a_app("X", "🔨 US", None, "⏩", "C"))
+        self.assertIn('"X C"', es.pedido_lancada("X", "", "", "C"))
+
     # --- 043 US1: o nome da reserva fica guardado na própria sessão ---
 
     def guardado(self):
@@ -1378,6 +1625,324 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.mensagem([humano(), *skill("metodo:ideia")], titulo="MONEY 2", app=False), {})
 
 
+LANCADOR = "session_01LancadorXyz"
+BRANCH_LOTE = "claude/lote-c"
+ENTREGA_1 = "2026-12-03T01:48:42.466Z"
+ENTREGA_2 = "2026-12-03T03:10:00.100Z"
+
+
+def entrega(id_lancador, quando, n=[0]):
+    """O `send_message` ao lançador (e o resultado), com o timestamp que o transcript lhe põe."""
+    n[0] += 1
+    id_ = f"e{n[0]}"
+    return [{"type": "assistant", "timestamp": quando, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": id_, "name": "mcp__claude-code-remote__send_message",
+                 "input": {"session_id": id_lancador, "message": "O resumo da entrega"}}]}},
+            {"type": "user", "timestamp": quando, "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": id_, "content": "Mensagem entregue"}]}}]
+
+
+class Casos(Base):
+    """Spec 053: um teste por caso da tabela «Os casos todos». Herda o setUp e os helpers da Base."""
+
+    def setUp(self):
+        super().setUp()
+        # o repo de teste não tem commits: a sessão de lote tem o commit dela, que a PR do lote contém
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit",
+                        "-q", "--allow-empty", "-m", "x"], check=True)
+        self.sha = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+    def prompt_do_lote(self, branch=BRANCH_LOTE, comeca="/metodo:us", modo="seguido"):
+        """O prompt de uma sessão de lote, com as frases do lancar.py."""
+        onde = (f" O lançador junta o lote na branch `{branch}`: tu não trabalhas nem fazes push nela, "
+                "a tua branch é outra." if branch else "")
+        return (f"> Item (ideia de 2026-12-03)\n\n{self.NOME}\n\nModo: {modo} · Merge: dele · Ronda: não\n\n"
+                "Fazes parte do **lote C** (uma só PR e uma só CI para várias features do mesmo repo), e o "
+                f"lançador é a sessão `{LANCADOR}`. **Não abres PR.**{onde}\n\nComeça por `{comeca}`.")
+
+    def lote(self, linhas, titulo="Títulos das lançadas", prompt=None):
+        return self.mensagem([humano(prompt or self.prompt_do_lote()), *linhas], titulo=titulo)
+
+    def pr_do_lote(self, n, estado="OPEN", **resto):
+        """A PR n é a do lote: contém o commit da sessão."""
+        self.prs({n: {"state": estado, "body": "", **resto}})
+        self.commits({self.sha: [URL.format(n)]})
+
+    def test_lote_entrega(self):
+        saida = self.lote([*skill("metodo:pr")])
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔍 revisão C")
+        saida = self.lote([*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)], titulo="Títulos das lançadas 🔍 revisão")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 📦 entregue C")
+        self.assertIn('"Títulos das lançadas 📦 entregue C"', saida.get("additionalContext", ""))
+
+    def test_lote_send_message_a_outra_sessao_nao_conta(self):
+        linhas = [*skill("metodo:pr"), *entrega("session_01OutraSessao", ENTREGA_1)]
+        self.assertEqual(self.lote(linhas).get("sessionTitle"), "Títulos das lançadas 🔍 revisão C")
+
+    def test_lote_pr_do_lote_aberta(self):
+        self.pr_do_lote(7)
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas).get("sessionTitle"), "Títulos das lançadas 🔵 PR aberto C")
+        with open(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json")) as f:
+            self.assertEqual(json.load(f)["lote_pr"], URL.format(7))
+
+    def test_lote_pr_do_lote_com_ci_vermelho(self):
+        self.pr_do_lote(7, statusCheckRollup=[{"conclusion": "FAILURE"}])
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas).get("sessionTitle"), "Títulos das lançadas 🔴 CI vermelho C")
+
+    def test_lote_pr_do_lote_anterior_nao_conta(self):
+        # a branch do lançador é fixa e serve vários lotes: uma PR de outro lote na mesma branch, que não
+        # contém o commit da sessão, não conta
+        self.prs({5: {"state": "OPEN", "body": "", "head_ref": BRANCH_LOTE}})
+        self.commits({self.sha: []})
+        self.aliases({"moneymanager:" + BRANCH_LOTE: [URL.format(5)]})
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas)["sessionTitle"], "Títulos das lançadas 📦 entregue C")
+        self.assertEqual(self.consultas_a_pr(), [])
+
+    def test_lote_pr_da_propria_branch_da_sessao_nao_conta(self):
+        self.ramo("claude/sessao-x")
+        self.prs({5: {"state": "OPEN", "body": "", "head_ref": "claude/sessao-x"}})
+        self.commits({self.sha: [URL.format(5)]})
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas)["sessionTitle"], "Títulos das lançadas 📦 entregue C")
+
+    def test_lote_pr_do_lote_ganha_a_aberta_e_depois_a_mais_recente(self):
+        self.prs({5: {"state": "MERGED", "body": ""}, 7: {"state": "CLOSED", "body": ""},
+                  8: {"state": "OPEN", "body": ""}})
+        self.commits({self.sha: [URL.format(5), URL.format(8), URL.format(7)]})
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas)["sessionTitle"], "Títulos das lançadas 🔵 PR aberto C")
+        shutil.rmtree(os.path.join(self.tmp, "metodo-estado"))
+        self.prs({5: {"state": "MERGED", "body": NADA_A_TESTAR}, 7: {"state": "MERGED", "body": PARA_TESTAR}})
+        self.commits({self.sha: [URL.format(5), URL.format(7)]})
+        self.assertEqual(self.lote(linhas, titulo="Títulos das lançadas 🔵 PR aberto")["sessionTitle"],
+                         "Títulos das lançadas 🧪 testar C")
+
+    def test_lote_commit_desconhecido_do_github_nao_rebenta(self):
+        self.commits({})  # o GitHub responde 422
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas)["sessionTitle"], "Títulos das lançadas 📦 entregue C")
+
+    def test_lote_correcao_da_ci(self):
+        self.pr_do_lote(7, statusCheckRollup=[{"conclusion": "FAILURE"}])
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.assertEqual(self.lote(linhas).get("sessionTitle"), "Títulos das lançadas 🔴 CI vermelho C")
+        linhas += skill("metodo:depurar")
+        saida = self.lote(linhas, titulo="Títulos das lançadas 🔴 CI vermelho")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🐞 bug C")
+        self.pr_do_lote(7)  # a CI do lote volta a passar depois da correção
+        linhas += entrega(LANCADOR, ENTREGA_2)
+        saida = self.lote(linhas, titulo="Títulos das lançadas 🐞 bug")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔵 PR aberto C")
+
+    def test_lote_fundido(self):
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        self.pr_do_lote(7)
+        self.assertEqual(self.lote(linhas).get("sessionTitle"), "Títulos das lançadas 🔵 PR aberto C")
+        self.pr_do_lote(7, "MERGED")
+        self.prs({7: {"state": "MERGED", "body": PARA_TESTAR}})
+        saida = self.lote(linhas, titulo="Títulos das lançadas 🔵 PR aberto")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🧪 testar C")
+        shutil.rmtree(os.path.join(self.tmp, "metodo-estado"))
+        self.prs({7: {"state": "MERGED", "body": NADA_A_TESTAR}})
+        saida = self.lote(linhas, titulo="Títulos das lançadas 🧪 testar")
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas ✅ merged C")
+
+    def test_lote_so_spec(self):
+        p = self.prompt_do_lote(comeca="/metodo:ideia", modo="ciclo")
+        saida = self.lote([*skill("metodo:ideia")], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 💡 triagem ⏸ C")
+        linhas = [*skill("metodo:ideia"), *entrega(LANCADOR, ENTREGA_1)]
+        saida = self.lote(linhas, titulo="Títulos das lançadas 💡 triagem ⏸", prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 📦 entregue ⏸ C")
+        self.pr_do_lote(7, files=SO_DOCS)
+        saida = self.lote(linhas, titulo="Títulos das lançadas 📦 entregue ⏸", prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 📄 PR docs ⏸ C")
+        self.pr_do_lote(7, "MERGED", files=SO_DOCS)
+        saida = self.lote(linhas, titulo="Títulos das lançadas 📄 PR docs ⏸", prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas ✅ docs merged ⏸ C")
+
+    def test_lote_sem_branch_do_lote_no_prompt(self):
+        self.pr_do_lote(7)  # a PR do lote é a que contém o commit: não precisa da branch no prompt
+        linhas = [*skill("metodo:pr"), *entrega(LANCADOR, ENTREGA_1)]
+        saida = self.lote(linhas, prompt=self.prompt_do_lote(branch=None))
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔵 PR aberto C")
+
+    def test_lote_logo_a_seguir_ao_send_message(self):
+        self.lote([*skill("metodo:pr")])
+        saida = self.depois_de("", "Mensagem entregue", linhas=[humano(self.prompt_do_lote()), *skill("metodo:pr")],
+                               tool_name="mcp__claude-code-remote__send_message",
+                               tool_input={"session_id": LANCADOR, "message": "O resumo da entrega"})
+        self.assertIn('"Títulos das lançadas 📦 entregue C"', saida.get("additionalContext", ""))
+
+    # --- US2: o lançador mostra o lote que está a juntar ---
+
+    LANCAR = "python3 ../../hooks/estado-da-sessao.py --lancador"
+
+    def juntar(self, lote="A"):
+        return bash(f"python3 ../../hooks/estado-da-sessao.py --juntar {lote}", f"Estado: 🧩 a juntar o lote {lote}")
+
+    def como_lancador(self):
+        self.depois_de(self.LANCAR, "...")
+        self.assertEqual(self.reservas()["s1"]["nome"], "MONEY 2 LANÇADOR")
+
+    def test_lancador(self):
+        self.como_lancador()
+        saida = self.mensagem([humano()], titulo="MONEY 2")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR")
+
+    def test_lancador_a_juntar(self):
+        self.como_lancador()
+        saida = self.mensagem([humano(), *self.juntar()], titulo="MONEY 2 LANÇADOR")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🧩 a juntar")
+        self.assertIn('"MONEY 2 LANÇADOR 🧩 a juntar"', saida.get("additionalContext", ""))
+
+    def test_lancador_a_juntar_logo_a_seguir_ao_comando(self):
+        self.como_lancador()
+        comando = 'python3 "/x/hooks/estado-da-sessao.py" --juntar A'
+        saida = self.depois_de(comando, "Estado: 🧩 a juntar o lote A")
+        self.assertIn('"MONEY 2 LANÇADOR 🧩 a juntar"', saida.get("additionalContext", ""))
+
+    def test_lancador_pr_do_lote(self):
+        self.como_lancador()
+        linhas = [humano(), *self.juntar()]
+        titulo = "MONEY 2 LANÇADOR 🧩 a juntar"
+        for acrescento, prs, esperado in (
+                (skill("metodo:pr"), {}, "MONEY 2 LANÇADOR 🔍 revisão"),
+                (pr_criada(7), {7: ("OPEN", "")}, "MONEY 2 LANÇADOR 🔵 PR aberto"),
+                ([], {7: {"state": "OPEN", "body": "", "statusCheckRollup": [{"conclusion": "FAILURE"}]}},
+                 "MONEY 2 LANÇADOR 🔴 CI vermelho"),
+                ([], {7: ("MERGED", PARA_TESTAR)}, "MONEY 2 LANÇADOR 🧪 testar"),
+                ([], {7: ("MERGED", NADA_A_TESTAR)}, "MONEY 2 LANÇADOR ✅ merged")):
+            if titulo == "MONEY 2 LANÇADOR 🧩 a juntar":
+                self.mensagem(linhas, titulo="MONEY 2 LANÇADOR")
+            linhas += acrescento
+            self.prs(prs)
+            if esperado.endswith("merged") or esperado.endswith("testar"):
+                shutil.rmtree(os.path.join(self.tmp, "metodo-estado"))
+            self.assertEqual(self.mensagem(linhas, titulo=titulo).get("sessionTitle"), esperado)
+            titulo = esperado
+
+    def test_lancador_segundo_lote(self):
+        self.como_lancador()
+        self.prs({7: ("MERGED", NADA_A_TESTAR)})
+        linhas = [humano(), *self.juntar("A"), *pr_criada(7)]
+        self.assertEqual(self.mensagem(linhas, titulo="MONEY 2 LANÇADOR").get("sessionTitle"),
+                         "MONEY 2 LANÇADOR ✅ merged")
+        linhas += self.juntar("B")
+        self.assertEqual(self.mensagem(linhas, titulo="MONEY 2 LANÇADOR ✅ merged").get("sessionTitle"),
+                         "MONEY 2 LANÇADOR 🧩 a juntar")
+        self.prs({7: ("MERGED", NADA_A_TESTAR), 8: ("OPEN", "")})
+        linhas += pr_criada(8)
+        self.assertEqual(self.mensagem(linhas, titulo="MONEY 2 LANÇADOR 🧩 a juntar").get("sessionTitle"),
+                         "MONEY 2 LANÇADOR 🔵 PR aberto")
+
+    def test_lancador_arquivar(self):
+        self.como_lancador()
+        saida = self.mensagem([humano(), *self.juntar()], titulo="MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🧩 a juntar")
+
+    def test_juntar_cli(self):
+        r = subprocess.run([sys.executable, HOOK, "--juntar", "A"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()),
+                         (0, "Estado: 🧩 a juntar o lote A — o nome da sessão muda a seguir."))
+        r = subprocess.run([sys.executable, HOOK, "--juntar"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("--juntar", r.stderr)
+
+    def test_juntar_so_mencionado_num_grep_nao_conta(self):
+        self.como_lancador()
+        for comando in ('grep -rn "estado-da-sessao.py --juntar A" docs',
+                        'git commit -m "corre estado-da-sessao.py --juntar A"'):
+            self.assertEqual(self.mensagem([humano(), *bash(comando, "...")], titulo="MONEY 2 LANÇADOR"), {}, comando)
+            self.assertEqual(self.depois_de(comando, "..."), {}, comando)
+
+    # --- US3: os estados do lote são da regra, e os casos sem lote ---
+
+    def test_titulo_entregue_com_simbolo_e_da_regra(self):
+        p = self.prompt_do_lote(comeca="/metodo:ideia", modo="seguido")
+        saida = self.lote([*skill("metodo:pr")], titulo="Títulos das lançadas 📦 entregue ⏩", prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), "Títulos das lançadas 🔍 revisão ⏩ C")  # trocou: é da regra
+        self.assertIn("📦 entregue", saida.get("additionalContext", ""))  # o pedido à app lista o estado
+
+    def test_titulo_a_juntar_e_da_regra(self):
+        self.como_lancador()
+        saida = self.mensagem([humano(), *skill("metodo:ideia")], titulo="MONEY 2 LANÇADOR 🧩 a juntar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 💡 triagem")
+        self.assertIn("🧩 a juntar", saida.get("additionalContext", ""))
+
+    def test_solta(self):
+        self.assertEqual(self.mensagem([humano(), *bash("ls", "a")]), {})
+
+    def test_ideia_para_na_spec(self):
+        t = "MONEY 2"
+        self.prs({7: {"state": "OPEN", "body": "", "files": SO_DOCS}})
+        passos = [([*skill("metodo:ideia")], "MONEY 2 💡 triagem"),
+                  ([*skill("metodo:ideia"), *pr_criada(7)], "MONEY 2 📄 PR docs")]
+        linhas = []
+        for acrescento, esperado in passos:
+            linhas = acrescento
+            self.assertEqual(self.mensagem([humano(), *linhas], titulo=t).get("sessionTitle"), esperado)
+            t = esperado
+        self.prs({7: {"state": "MERGED", "body": "", "files": SO_DOCS}})
+        self.assertEqual(self.mensagem([humano(), *linhas], titulo=t).get("sessionTitle"), "MONEY 2 ✅ docs merged")
+        self.assertEqual(self.mensagem([humano(), *linhas], titulo="MONEY 2 🏁 arquivar").get("sessionTitle"),
+                         "MONEY 2 ✅ docs merged")
+
+    def test_ideia_com_codigo(self):
+        t = "MONEY 2"
+        linhas = [humano()]
+        self.prs({7: ("OPEN", "")})
+        for acrescento, esperado in (
+                (skill("metodo:ideia"), "MONEY 2 💡 triagem"), (bash("python3 x/estado-da-sessao.py --us 1/2", "ok"),
+                                                                 "MONEY 2 🔨 US1/2"),
+                (skill("metodo:pr"), "MONEY 2 🔍 revisão"), (pr_criada(7), "MONEY 2 🔵 PR aberto")):
+            linhas += acrescento
+            self.assertEqual(self.mensagem(linhas, titulo=t).get("sessionTitle"), esperado)
+            t = esperado
+        self.prs({7: ("MERGED", PARA_TESTAR)})
+        self.assertEqual(self.mensagem(linhas, titulo=t).get("sessionTitle"), "MONEY 2 🧪 testar")
+
+    def test_bug(self):
+        t = "MONEY 2"
+        linhas = [humano(), *skill("metodo:depurar")]
+        self.assertEqual(self.mensagem(linhas, titulo=t).get("sessionTitle"), "MONEY 2 🐞 bug")
+        linhas += pr_criada(7)
+        for estado, esperado in (
+                ({"state": "OPEN", "body": ""}, "MONEY 2 🔵 PR aberto"),
+                ({"state": "OPEN", "body": "", "statusCheckRollup": [{"conclusion": "FAILURE"}]}, "MONEY 2 🔴 CI vermelho"),
+                ({"state": "OPEN", "body": ""}, "MONEY 2 🔵 PR aberto"),
+                ({"state": "MERGED", "body": NADA_A_TESTAR}, "MONEY 2 ✅ merged")):
+            self.prs({7: estado})
+            self.assertEqual(self.mensagem(linhas, titulo=t).get("sessionTitle"), esperado)
+            t = esperado
+
+    def lancada_fora_de_lote(self, modo, estado_pr, esperado):
+        p = self.prompt_lancado("/metodo:ideia", modo)
+        self.prs({7: estado_pr})
+        saida = self.primeira([humano(p), *pr_criada(7)], prompt=p)
+        self.assertEqual(saida.get("sessionTitle"), esperado)
+
+    def test_lancada_fora_de_lote_ciclo(self):
+        self.lancada_fora_de_lote("ciclo", {"state": "OPEN", "body": "", "files": SO_DOCS},
+                                  "Títulos das lançadas 📄 PR docs ⏸")
+
+    def test_lancada_fora_de_lote_seguido(self):
+        self.lancada_fora_de_lote("seguido", {"state": "OPEN", "body": ""}, "Títulos das lançadas 🔵 PR aberto ⏩")
+
+    def prompt_lancado(self, comeca, modo="seguido"):
+        return (f"> Item (ideia de 2026-12-02)\n\n{self.NOME}\n\nModo: {modo} · Merge: dele · Ronda: não\n\n"
+                f"Começa por `{comeca}`. O modo é `{modo}`.")
+
+    def primeira(self, linhas, prompt):
+        return self.correr({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
+                            "transcript_path": self.transcript(list(linhas)), "cwd": self.repo,
+                            "prompt": prompt, "session_title": "MONEY 2"})
+
+
 class Nuvem035(unittest.TestCase):
     """Spec 035 US5: numa sessão de nuvem (CLAUDE_CODE_REMOTE, sem CLAUDE_CODE_ENVIRONMENT_KIND e
     sem reserva do nome-da-sessao.py) o nome vem da linha do lançador e o estado chega ao título."""
@@ -1400,6 +1965,7 @@ class Nuvem035(unittest.TestCase):
     prs = Hook.prs
     runs = Hook.runs
     aliases = Hook.aliases
+    commits = Hook.commits
 
     def correr(self, entrada):
         r = subprocess.run([sys.executable, HOOK], input=json.dumps(entrada), capture_output=True,

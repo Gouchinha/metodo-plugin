@@ -73,6 +73,19 @@ Separar o que se encontra em duas pilhas:
 - migrations / alterações de schema por commitar — nunca aplicar a um ambiente
   remoto a partir de um ficheiro que não está no git.
 
+A parte do git confere-se também com a guarda do plugin (spec 054), a partir
+da pasta desta skill `../../arquivar.py`:
+
+```bash
+python3 <plugin>/arquivar.py local     # Guarda local: limpa | suja — …
+```
+
+Numa sessão solta (sem a tag `lancado-por`) o fecho só diz se pode arquivar:
+**nunca chama `archive_session`**, quem arquiva é ele (decisão dele,
+2026-12-03). Uma sessão lançada é arquivada pelo seu lançador, pela regra de
+«Arquivar as filhas» do `/metodo:lancador`. Uma pergunta dele por responder
+não prende a sessão se já estiver na issue (comentário e `vez:tua`).
+
 **Fica por arrumar** — não se perde nada:
 
 - ramo principal local atrás do remoto;
@@ -429,7 +442,8 @@ delas sair estar na `main` — na mesma resposta que traz a linha final do passo
 fundir nem uma PR de docs aberta), numa sessão da app (há o MCP
 `claude-code-remote`): lê o título com `get_session` e, se for o nome da
 regra dos nomes (ÁS, MONEY 2…), com ou sem estado (💡 triagem, 🐞 bug,
-🔨 US, 🔨 US<n>/<m>, 🔍 revisão, 🔴 CI vermelho, 🔵 PR aberto, 📄 PR docs,
+🔨 US, 🔨 US<n>/<m>, 🔍 revisão, 📦 entregue (sessão de lote, que só se
+arquiva com a PR do lote na `main`), 🧩 a juntar (lançador), 🔴 CI vermelho, 🔵 PR aberto, 📄 PR docs,
 🧪 testar, ✅ merged, ✅ docs merged, 🏁 arquivar, e os de antes: 🔴 CI docs,
 📝 docs feitos, 🚀 deploy, ⚫ fechado), muda-o com `set_session_title` para
 `<nome> 🏁 arquivar`. Se o título acaba em `⏩` ou `⏸` (o modo de uma sessão

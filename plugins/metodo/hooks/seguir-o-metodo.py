@@ -82,6 +82,10 @@ POR_FASE = {
     "🔴 CI vermelho": "CI verde e esperar o merge dele; não fazer push para a main",
     "🔵 PR aberto": "CI verde e esperar o merge dele; não fazer push para a main",
     "📄 PR docs": "spec à espera da aprovação dele; código só quando ele mandar implementar, por /metodo:us",
+    "📦 entregue": ("entregue ao lançador: sem PR; esperar a PR do lote ou uma correção dele; "
+                    "só arquivar com a PR do lote na main"),
+    "🧩 a juntar": ("juntar as branches uma a uma, subir a versão uma vez, verificação completa, "
+                    "um só push e uma só PR do lote"),
 }
 # Spec 042 US3.7: numa sessão `seguido`, o código depois da spec na mesma sessão é o caminho certo.
 SEGUIDO_A_SEGUIR = ("a seguir, mais perguntas ou a spec em docs/features/ (commit docs:) e logo a "
@@ -154,8 +158,9 @@ def estado_atual(entrada):
     if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
         return None
     prs, resolvidos = prs_guardadas(entrada.get("session_id") or "sem-id")
-    urls, fase = ES.varrer_transcript(transcript, entrada.get("cwd") or os.getcwd(), dict(resolvidos))
     prompt = entrada.get("prompt") or ""
+    urls, fase, _ = ES.varrer_transcript(transcript, entrada.get("cwd") or os.getcwd(), dict(resolvidos),
+                                         ES.lote_da_sessao(transcript, prompt))
     m = SKILL_NA_MENSAGEM.match(prompt) or ES.COMANDO_MAO.search(prompt)
     if m and ES.fase_por_skill(m.group(1)) is not ES.SEM_MUDANCA:
         fase = ES.fase_por_skill(m.group(1))

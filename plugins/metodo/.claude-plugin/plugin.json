@@ -1,6 +1,6 @@
 {
 	"name": "metodo",
-	"version": "0.44.0",
+	"version": "0.45.0",
 	"description": "A forma de trabalhar comum aos meus repos: pull ao arrancar, da ideia à spec, pendentes, testes primeiro, depurar pela causa, PR revista com lacunas de verificação e sem parar no /security-review, release com tag, EM-CURSO, MCP, lições, retrospetiva, gastos, estado no nome da sessão, preview de cada PR (declarado por cada repo), lançador de sessões, escolhas do método, fecho e a maneira de escrever (curta, por secções).",
 	"author": { "name": "Rodrigo Goucha Alves" },
 	"repository": "https://github.com/Gouchinha/claude-kit"

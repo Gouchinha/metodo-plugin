@@ -63,6 +63,20 @@ def _lista(dados):
     return [p for p in dados if isinstance(p, dict)] if isinstance(dados, list) else []
 
 
+def sha_atual(cwd):
+    """O commit onde a pasta está (HEAD), ou None."""
+    return _git(cwd, "rev-parse", "HEAD")
+
+
+def prs_do_commit(repo, sha, cwd=None):
+    """As PRs que contêm o commit (`repos/<repo>/commits/<sha>/pulls`: as abertas e, depois de fundido
+    na main, a PR fundida que o trouxe); lista vazia sem repo ou sha, ou se a chamada falhar (um sha
+    que o GitHub não conhece dá 422)."""
+    if not repo or not sha:
+        return []
+    return _lista(api(f"repos/{repo}/commits/{sha}/pulls?per_page=100", cwd))
+
+
 def pr_do_ramo(repo, ramo, cwd=None):
     """A PR do ramo: a aberta, se houver; senão a mais recente (fundida ou fechada); senão None."""
     if not repo or not ramo:

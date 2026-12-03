@@ -279,7 +279,7 @@ class NomeDaSessao(unittest.TestCase):
         self.assertNotIn("sessionTitle", saida)  # o número só se vê nos títulos das sessões vivas
         pedido = saida["additionalContext"]
         for parte in ('"MONEY"', '"MONEY 2"', "list_sessions", "mine: true", "set_session_title",
-                      "get_session", "Nome da sessão: «…»", "--nome", "estado-da-sessao.py", "primeiro emoji ou símbolo", "⏩", "⏸"):
+                      "get_session", "Nome da sessão: «…»", "--nome", "estado-da-sessao.py", "primeiro emoji ou símbolo", "📦 🧩 ⏩ ⏸"):
             self.assertIn(parte, pedido)
         self.assertFalse(os.path.exists(self.estado))
 
@@ -306,6 +306,11 @@ class NomeDaSessao(unittest.TestCase):
         pedido = self.nuvem(f"{self.repos}/moneymanager")["additionalContext"]
         self.assertIn("lançada pelo lançador", pedido)
         self.assertIn("não faças nada", pedido)
+
+    def test_055_na_nuvem_o_pedido_fala_da_letra_do_lote(self):
+        pedido = self.nuvem(f"{self.repos}/moneymanager")["additionalContext"]
+        self.assertIn("letra do lote", pedido)
+        self.assertIn("uma ou duas maiúsculas no fim do título, a seguir ao nome, ao estado ou ao símbolo do modo, numa sessão de lote", pedido)
 
     def test_na_nuvem_titulo_dado_a_mao_nao_e_substituido(self):
         self.assertIsNone(self.nuvem(f"{self.repos}/moneymanager", session_title="o meu nome"))

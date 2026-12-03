@@ -169,6 +169,29 @@ class LinhaDoMetodo(Base):
                    "transcript_path": self.transcript(humano(), skill("metodo:ideia"))}
         self.assertEqual(self.correr(entrada)["hookSpecificOutput"]["additionalContext"], US)
 
+    PROMPT_DO_LOTE = ("Nome da sessão: «Títulos das lançadas»\n\nFazes parte do **lote C** (uma só PR), e o "
+                      "lançador é a sessão `session_01Lancador`. **Não abres PR.**")
+
+    def lote(self, *partes):
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                   "prompt": "faz isto", "transcript_path": self.transcript(humano(self.PROMPT_DO_LOTE), *partes)}
+        return self.correr(entrada)["hookSpecificOutput"]["additionalContext"]
+
+    def test_lote_entregue_ao_lancador(self):
+        entrega = chamada("mcp__claude-code-remote__send_message",
+                          {"session_id": "session_01Lancador", "message": "resumo"})
+        self.assertEqual(self.lote(skill("metodo:pr"), entrega), (
+            "Método — 📦 entregue: entregue ao lançador: sem PR; esperar a PR do lote ou uma correção dele; "
+            "só arquivar com a PR do lote na main."))
+        outra = chamada("mcp__claude-code-remote__send_message", {"session_id": "session_01Outra", "message": "x"})
+        self.assertEqual(self.lote(skill("metodo:pr"), outra), REVISAO)
+
+    def test_lancador_a_juntar(self):
+        juntar = chamada("Bash", {"command": 'python3 "/p/hooks/estado-da-sessao.py" --juntar A'})
+        self.assertEqual(self.mensagem(juntar), (
+            "Método — 🧩 a juntar: juntar as branches uma a uma, subir a versão uma vez, verificação "
+            "completa, um só push e uma só PR do lote."))
+
     def test_todas_as_linhas_curtas(self):
         for linha in (SEM_FASE, TRIAGEM, BUG, US_2_5, REVISAO, PR_ABERTO, PR_DOCS, CI_VERMELHO, MERGED):
             self.assertLessEqual(len(linha), 200, linha)

@@ -13,6 +13,9 @@
 
     lancar.py fecha --dados <ficheiro.json|->
 
+    lancar.py muda-lote (--lote B [--branch-lote <branch>] | --sem-lote --merge dele|automatico)
+                        --lancador <session_id>
+
     lancar.py estimativa --tipo pendente|ideia|bug|spec [--us <n>]
                          [--modo ciclo|seguido] --modelo opus|sonnet|haiku
 
@@ -29,6 +32,15 @@ sem sub-issues), `feitas` é opcional. Para ter a lista toda, mesmo com mais de 
 `Closes #<issue>` se nenhuma sub-issue aberta fica por fazer (também sem sub-issues), senão
 `Refs #<issue> — fica aberta: #a, #b por fazer`. Sub-issue fechada não conta; uma «feita» que não
 é sub-issue da issue é recusada.
+
+`muda-lote` (spec 055) imprime a mensagem que o lançador manda por `send_message` a uma sessão já
+lançada que muda de lote. Com `--lote B` a primeira linha é `Passas ao **lote B**.` (a entrega passa
+a ser a do lote: um push, sem PR, sem tocar na versão, resumo ao lançador; `--branch-lote` diz onde
+ele junta; quem vinha de fora de lote fecha a PR sem fundir e desfaz o commit da versão); com
+`--sem-lote` é `Sais do lote.` (a sessão abre ela a PR, sobe a versão e fica com a frase do merge de
+`--merge dele|automatico`, obrigatório aqui e recusado com `--lote`). O hook
+`estado-da-sessao.py` lê essa primeira linha para mudar a letra no título da sessão. `--lote` e
+`--sem-lote` excluem-se e um é obrigatório; `--lancador` é obrigatório; `--branch-lote` só com `--lote`.
 
 `estimativa` imprime numa linha a escala grosseira de um item da lista
 (`custo médio · tempo curto`, sem números; spec 050): o tamanho de base sai do
@@ -345,12 +357,31 @@ def verificacao(a):
     )
 
 
+def onde_junta(lote, branch_lote):
+    """A frase de onde o lançador junta o lote (vazia sem branch)."""
+    if not branch_lote:
+        return ""
+    return f" O lançador junta o lote{lote} na branch `{branch_lote}`: tu não trabalhas nem fazes push nela, a tua branch é outra."
+
+
+ENTREGA_SEM_LOTE = (
+    "abres tu a PR no fim, sem ninguém to pedir, com o `/metodo:pr` inteiro. "
+    "A versão sobe dentro da PR, como último commit (`chore: versão X.Y.Z`, `versao.py subir`, por cima da `main` "
+    "atualizada), só num repo cujo workflow tem o job `tag` (`/metodo:release`); nunca crias tags nem fazes commits "
+    "de versão na `main`."
+)
+
+
+def frase_merge(merge):
+    """A frase do merge de uma entrega sem lote (`merge` já normalizado: «dele» ou «automático»)."""
+    if merge == "automático":
+        return "O merge é automático quando a CI passar (secção «Merge automático» do `/metodo:pr`)."
+    return "O merge é dele: nunca ligues o merge automático nem `merge_pull_request`."
+
+
 def entrega(a, merge):
     if a.lote:
-        onde = (
-            f" O lançador junta o lote na branch `{a.branch_lote}`: tu não trabalhas nem fazes push nela, a tua branch é outra."
-            if a.branch_lote else ""
-        )
+        onde = onde_junta("", a.branch_lote)
         return (
             f"Fazes parte do **lote {a.lote}** (uma só PR e uma só CI para várias features do mesmo repo), e o lançador é a "
             f"sessão `{a.lancador}`. **Não abres PR.** Trabalhas numa branch tua a partir da `origin/main` e **não tocas na "
@@ -363,16 +394,8 @@ def entrega(a, merge):
             "lançador pode devolver-te uma falha da CI do lote para corrigires, e não te arquivas antes de a PR do lote "
             "estar na `main`. Uma spec só de docs também entra no lote: o mesmo push e o mesmo resumo." + onde
         )
-    base = (
-        "Esta entrega é só tua (não há lote): abres tu a PR no fim, sem ninguém to pedir, com o `/metodo:pr` inteiro. "
-        "A versão sobe dentro da PR, como último commit (`chore: versão X.Y.Z`, `versao.py subir`, por cima da `main` "
-        "atualizada), só num repo cujo workflow tem o job `tag` (`/metodo:release`); nunca crias tags nem fazes commits "
-        "de versão na `main`. "
-    )
-    if merge == "automático":
-        base += "O merge é automático quando a CI passar (secção «Merge automático» do `/metodo:pr`). "
-    else:
-        base += "O merge é dele: nunca ligues o merge automático nem `merge_pull_request`. "
+    base = f"Esta entrega é só tua (não há lote): {ENTREGA_SEM_LOTE} "
+    base += frase_merge(merge) + " "
     if a.preview:
         base += (
             "É um item «com preview»: a PR leva a label `preview` e a descrição diz que o endereço aparece num comentário "
@@ -417,6 +440,41 @@ def montar(a):
 
 ESCALA_TEMPO = ("curto", "médio", "longo")
 ESCALA_CUSTO = ("baixo", "médio", "alto")
+
+
+def muda_lote(a):
+    """A mensagem de `muda-lote` (spec 055 US4); a primeira linha é a que o hook lê."""
+    if a.lote is not None and a.sem_lote:
+        raise Erro("--lote e --sem-lote excluem-se: ou a sessão passa a um lote, ou sai dele")
+    if a.lote is None and not a.sem_lote:
+        raise Erro("falta --lote <letra> ou --sem-lote: diz para onde a sessão vai")
+    if not a.lancador or not a.lancador.strip():
+        raise Erro("falta --lancador <session_id>: a sessão manda-lhe o resumo, por isso precisa do id dele")
+    if a.branch_lote and a.sem_lote:
+        raise Erro("--branch-lote com --sem-lote: a branch onde o lançador junta só serve a quem fica num lote")
+    if a.lote is not None and a.merge is not None:
+        raise Erro("--merge com --lote: o merge só se diz a quem sai do lote (--sem-lote); no lote, é o lançador que funde")
+    if a.sem_lote:
+        if a.merge is None:
+            raise Erro("falta --merge dele|automatico com --sem-lote: a sessão que abre a PR precisa de saber quem funde")
+        if a.merge not in MERGES:
+            raise Erro(f"--merge «{a.merge}» não vale. Opções: dele (ou teu) | automatico")
+        return (
+            "Sais do lote.\n\n"
+            "Deixas de entregar ao lançador: " + ENTREGA_SEM_LOTE + " " + frase_merge(MERGES[a.merge]) + " "
+            f"Quando a PR estiver aberta, avisa o lançador, por `send_message` para `{a.lancador}`.\n"
+        )
+    if not re.fullmatch(r"[A-Z]{1,2}", a.lote):
+        raise Erro(f"--lote «{a.lote}» não vale: a letra do lote são uma ou duas maiúsculas A-Z")
+    return (
+        f"Passas ao **lote {a.lote}**.\n\n"
+        "A entrega passa a ser a do lote: um só push da branch, sem PR, sem tocar na versão (sobe o lançador, uma vez, "
+        f"ao juntar); se vinhas de fora de lote e já abriste a tua PR, fecha-a sem fundir, com um comentário a dizer "
+        f"que passa ao lote {a.lote}; se já subiste a versão, desfaz esse commit (`git revert`). O resumo vai por "
+        f"`send_message` para `{a.lancador}`, o lançador, que o junta na PR do lote {a.lote}."
+        + onde_junta(f" {a.lote}", a.branch_lote)
+        + f" Ficas à espera da PR do lote {a.lote} estar na `main` antes de te arquivares.\n"
+    )
 
 
 def modelo_de(nome):
@@ -480,6 +538,12 @@ def parser():
     s.add_argument("--branch")
     f = sub.add_parser("fecha", help="as linhas Closes/Refs da PR de um lote (spec 047)")
     f.add_argument("--dados", required=True, help="ficheiro JSON (ou - para stdin)")
+    m = sub.add_parser("muda-lote", help="a mensagem de quem muda de lote ou sai dele (spec 055)")
+    m.add_argument("--lote")
+    m.add_argument("--sem-lote", dest="sem_lote", action="store_true")
+    m.add_argument("--lancador")
+    m.add_argument("--branch-lote", dest="branch_lote")
+    m.add_argument("--merge")
     e = sub.add_parser("estimativa")
     e.add_argument("--tipo", choices=TIPOS, required=True)
     e.add_argument("--us", type=int)
@@ -493,6 +557,8 @@ def main(argv):
     try:
         if a.cmd == "fecha":
             sys.stdout.write("".join(l + "\n" for l in linhas_fecha(ler_dados(a.dados))))
+        elif a.cmd == "muda-lote":
+            sys.stdout.write(muda_lote(a))
         elif a.cmd == "estimativa":
             sys.stdout.write(estimativa(a))
         else:

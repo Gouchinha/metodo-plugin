@@ -158,7 +158,10 @@ Com `modo: seguido`, a sessão vai da resposta à entrega, sem parar na spec,
 2026-12-01). Se a sessão avançou com opções recomendadas sem resposta dele
 (decisões provisórias; acontece quando ele não está), **pára na spec**: entrega a
 spec (a PR de docs, ou o lote do `/metodo:lancador`), lista as «Decisões
-provisórias, a rever por ti» e diz que implementa quando ele as confirmar. O
+provisórias, a rever por ti» e diz que implementa quando ele as confirmar.
+Uma sessão que pára à espera dele (perguntas por responder ou decisões
+provisórias) põe cada pergunta num comentário da issue do item e passa-a a
+`vez:tua`: a pergunta fica no quadro e a sessão pode ser arquivada (spec 054). O
 lançador sabe-o e di-lo no resumo.
 
 1. A spec escreve-se como acima (passos 4 a 8) e vai no seu commit `docs:`,

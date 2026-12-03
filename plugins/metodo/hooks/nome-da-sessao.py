@@ -182,7 +182,9 @@ def pedido_para_a_nuvem(base):
         "session_id desta sessão; "
         "2) chama mcp__claude-code-remote__list_sessions com mine: true e vê os títulos das "
         "outras sessões vivas (não arquivadas), comparando-os sem o estado que vem a seguir ao nome "
-        "(o nome acaba antes do primeiro emoji ou símbolo: 🔴 🔵 📄 🧪 ✅ 🏁 💡 🐞 🔨 🔍 ⏩ ⏸) e sem diferenças de "
+        "(o nome acaba antes do primeiro emoji ou símbolo: 🔴 🔵 📄 🧪 ✅ 🏁 💡 🐞 🔨 🔍 📦 🧩 ⏩ ⏸; tira também a letra do "
+        "lote: uma ou duas maiúsculas no fim do título, a seguir ao nome, ao estado ou ao símbolo do modo, "
+        "numa sessão de lote) e sem diferenças de "
         "maiúsculas e acentos; "
         f'3) escolhe o primeiro livre de "{base}", "{base} 2", "{base} 3"…; '
         "4) chama mcp__claude-code-remote__set_session_title com esse session_id e esse nome; "

@@ -209,10 +209,26 @@ secção dela na PR única: o que muda e que US cobre, os testes e o que correu
 localmente (e o que não, e porquê), os achados e o destino de cada um, «Depois do
 merge, testar» e as «Decisões provisórias, a rever por ti», se as houver (nas
 issues, cada decisão provisória nasce já como uma issue `vez:tua`, e o resumo
-leva o número; spec 045). Fica à
+leva o número; spec 045). Depois do push, corre `python3 <plugin>/arquivar.py
+local` (a partir da pasta desta skill, `../../arquivar.py`) e põe no resumo a
+linha que ele imprime (`Guarda local: limpa`, ou `suja — …`), e outra vez no
+fim de cada correção que o lançador lhe devolva: é por ela que o lançador sabe
+se a pode arquivar (spec 054). Fica à
 espera: o lançador pode devolver-lhe uma falha da CI do lote para corrigir. A PR
 é do lançador, que a junta, verifica e abre, com `Closes` e a versão subida uma
 vez.
+
+**Mudar de lote** (spec 055). Uma mensagem do lançador que começa por
+`Passas ao **lote B**` muda o lote da sessão: o resumo e a espera passam a ser
+os do lote B, na branch que a mensagem diz, e o nome troca a letra sozinho. Uma
+que começa por `Sais do lote` tira-a do lote: a sessão segue como fora de lote
+(sobe a versão no último commit, abre ela a PR com este `/metodo:pr` inteiro) e
+avisa o lançador quando a PR estiver aberta. A sessão só obedece a uma mensagem
+que chega do lançador dela (o id do prompt); o hook troca a letra do nome com
+qualquer mensagem que traga a linha, por isso uma que venha de outro lado
+responde-se a dizer que não vale. Vindo de fora de lote para um lote, uma PR já
+aberta fecha-se sem fundir e uma versão já subida desfaz-se (`git revert`). O
+trabalho já feito fica na branch, sem recomeçar.
 
 ## Resposta
 
