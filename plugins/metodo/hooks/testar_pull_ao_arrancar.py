@@ -76,6 +76,31 @@ class PullAoArrancar(unittest.TestCase):
         self.assertEqual(saida["hookEventName"], "SessionStart")
         return saida["additionalContext"]
 
+    # --- origin/HEAD (issue #159, ponto 8)
+    def test_clone_sem_origin_head_fica_com_ele_a_apontar_para_a_main(self):
+        git(self.eu, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        texto = self.correr(self.eu)
+        self.assertEqual(git(self.eu, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main")
+        self.assertIn("main em dia com o remoto", texto)
+        self.assertNotIn("origin/HEAD", texto)  # em silêncio: nada de novo no resumo
+
+    def test_origin_head_que_o_set_head_nao_consegue_refazer_aponta_para_a_main(self):
+        # O HEAD do remoto aponta para uma branch que não existe: o `set-head --auto` falha,
+        # mas o fetch continua a funcionar e o origin/main existe.
+        git(self.remoto, "symbolic-ref", "HEAD", "refs/heads/nao-existe")
+        git(self.eu, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        texto = self.correr(self.eu)
+        self.assertEqual(git(self.eu, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main")
+        self.assertIn("main em dia com o remoto", texto)
+
+    def test_origin_head_que_ja_existe_nao_e_mexido(self):
+        git(self.outro, "checkout", "-q", "-b", "outra")
+        git(self.outro, "push", "-q", "origin", "outra")
+        git(self.eu, "fetch", "-q")
+        git(self.eu, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/outra")
+        self.correr(self.eu)
+        self.assertEqual(git(self.eu, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/outra")
+
     # --- a main
     def test_main_atrasada_e_limpa_e_puxada(self):
         ponta = self.chega_a_main(3)
@@ -638,7 +663,7 @@ class VersaoDoPlugin(unittest.TestCase):
     def test_a_regra_das_features_sai_numa_pasta_sem_repos_e_ao_retomar(self):
         for fonte in ("startup", "resume", "clear"):
             texto = self.correr(fonte=fonte)
-            self.assertIn("Features no chat", texto)
+            self.assertIn("Números no chat", texto)
             self.assertIn("list_sessions", texto)
             self.assertIn("(esta sessão)", texto)
             self.assertIn("(sem sessão)", texto)
@@ -646,15 +671,24 @@ class VersaoDoPlugin(unittest.TestCase):
             self.assertIn("branch", texto)
             self.assertIn("(sessão por apurar)", texto)
 
+    def test_a_regra_dos_numeros_fala_de_issues_us_prs_e_do_seletor(self):
+        texto = self.correr()
+        self.assertIn("Números no chat (specs 016 e 052):", texto)
+        self.assertIn("`#200 —", texto)
+        self.assertIn("PR #176 —", texto)
+        self.assertIn("US2 —", texto)
+        self.assertIn("seletor", texto)
+        self.assertIn("lancado-por", texto)
+
     def test_a_regra_das_features_sai_dentro_de_um_repo(self):
         git(self.projeto, "init", "-q", "-b", "main")
         git(self.projeto, "commit", "-q", "--allow-empty", "-m", "x")
-        self.assertIn("Features no chat", self.correr())
+        self.assertIn("Números no chat", self.correr())
 
     def test_a_regra_das_features_sai_mesmo_sem_se_ler_a_versao(self):
         os.remove(os.path.join(self.raiz_plugin, ".claude-plugin", "plugin.json"))
         texto = self.correr()
-        self.assertIn("Features no chat", texto)
+        self.assertIn("Números no chat", texto)
         self.assertNotIn("Plugin metodo", texto)
 
 
@@ -677,6 +711,20 @@ class CloneDaNuvem(unittest.TestCase):
         self.versao(self.outro, "0.30.0")
         git(self.outro, "push", "-q", "origin", "HEAD:main")
         git(self.tmp, "clone", "-q", self.remoto, self.clone)
+        # a cópia instalada pela CLI (CLAUDE_PLUGIN_ROOT das sessões de nuvem)
+        self.cache = os.path.join(self.home, ".claude", "plugins", "cache", "gouchinha", "metodo", "0.30.0")
+        self.escreve(os.path.join(self.cache, ".claude-plugin", "plugin.json"),
+                     json.dumps({"name": "metodo", "version": "0.30.0"}))
+        self.escreve(os.path.join(self.cache, "skills", "x", "SKILL.md"), "velho")
+
+    def escreve(self, caminho, texto):
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        with open(caminho, "w") as f:
+            f.write(texto)
+
+    def ler(self, *partes):
+        with open(os.path.join(*partes)) as f:
+            return f.read()
 
     def versao(self, pasta, versao):
         caminho = os.path.join(pasta, "plugins", "metodo", ".claude-plugin")
@@ -691,9 +739,13 @@ class CloneDaNuvem(unittest.TestCase):
         self.versao(self.outro, versao)
         git(self.outro, "push", "-q", "origin", "HEAD:main")
 
-    def correr(self, clone=None):
+    def correr(self, clone=None, raiz=None):
+        """`raiz` é o CLAUDE_PLUGIN_ROOT; por omissão, o próprio clone (o plugin que corre é o clone)."""
+        clone = clone or self.clone
+        raiz = raiz or os.path.join(clone, "plugins", "metodo")
         entrada = {"hook_event_name": "SessionStart", "source": "startup", "cwd": self.projeto}
-        env = dict(os.environ, **dict(GIT_ENV, METODO_PLUGIN_CLONE=clone or self.clone), HOME=self.home)
+        env = dict(os.environ, **dict(GIT_ENV, METODO_PLUGIN_CLONE=clone, CLAUDE_PLUGIN_ROOT=raiz),
+                   HOME=self.home)
         r = subprocess.run(["python3", HOOK], input=json.dumps(entrada), capture_output=True,
                            text=True, env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -734,13 +786,62 @@ class CloneDaNuvem(unittest.TestCase):
         shutil.rmtree(self.remoto)
         texto = self.correr()
         self.assertNotIn("atualizado para", texto)
-        self.assertIn("Features no chat", texto)  # o resto do arranque segue
+        self.assertIn("Números no chat", texto)  # o resto do arranque segue
 
     def test_historia_divergente_nao_faz_merge_nem_diz_nada(self):
         self.versao(self.clone, "0.30.1")  # commit local que o remoto não tem
         self.publica("0.31.0")
         self.assertNotIn("atualizado para", self.correr())
         self.assertIn("0.30.1", ler_versao(self.clone))
+
+    def publica_skill(self, versao, texto):
+        git(self.outro, "pull", "-q", "--ff-only", "origin", "main")
+        self.escreve(os.path.join(self.outro, "plugins", "metodo", "skills", "x", "SKILL.md"), texto)
+        self.versao(self.outro, versao)
+        git(self.outro, "push", "-q", "origin", "HEAD:main")
+
+    def test_raiz_em_cache_recebe_a_versao_nova_puxada(self):
+        self.publica_skill("0.31.0", "novo")
+        texto = self.correr(raiz=self.cache)
+        self.assertIn("Plugin metodo atualizado para 0.31.0 nesta sessão", texto)
+        self.assertIn("Plugin metodo 0.31.0", texto)  # a linha da versão já diz a nova
+        self.assertEqual(json.loads(self.ler(self.cache, ".claude-plugin", "plugin.json"))["version"], "0.31.0")
+        self.assertEqual(self.ler(self.cache, "skills", "x", "SKILL.md"), "novo")
+
+    def test_clone_ja_a_frente_da_cache_sem_nada_novo_no_remoto_copia_e_diz(self):
+        self.publica_skill("0.31.0", "novo")
+        git(self.clone, "pull", "-q", "--ff-only")  # pull de uma sessão anterior no mesmo contentor
+        texto = self.correr(raiz=self.cache)
+        self.assertIn("Plugin metodo atualizado para 0.31.0 nesta sessão", texto)
+        self.assertEqual(self.ler(self.cache, "skills", "x", "SKILL.md"), "novo")
+
+    def test_cache_ja_na_versao_do_clone_nao_diz_nada_nem_toca(self):
+        texto = self.correr(raiz=self.cache)
+        self.assertNotIn("atualizado para", texto)
+        self.assertEqual(self.ler(self.cache, "skills", "x", "SKILL.md"), "velho")
+
+    def test_cache_nao_perde_ficheiros_que_so_la_estao(self):
+        self.escreve(os.path.join(self.cache, "so-na-cache.txt"), "fica")
+        self.publica_skill("0.31.0", "novo")
+        self.correr(raiz=self.cache)
+        self.assertEqual(self.ler(self.cache, "so-na-cache.txt"), "fica")
+
+    def test_raiz_sincronizada_da_conta_nao_copia_nem_diz_nada(self):
+        sincronizada = os.path.join(self.home, ".claude", "plugins", "synced", "conta", "metodo")
+        self.escreve(os.path.join(sincronizada, ".claude-plugin", "plugin.json"),
+                     json.dumps({"name": "metodo", "version": "0.30.0"}))
+        self.escreve(os.path.join(sincronizada, "skills", "x", "SKILL.md"), "velho")
+        self.publica_skill("0.31.0", "novo")
+        texto = self.correr(raiz=sincronizada)
+        self.assertNotIn("atualizado para", texto)
+        self.assertEqual(self.ler(sincronizada, "skills", "x", "SKILL.md"), "velho")
+        self.assertEqual(json.loads(self.ler(sincronizada, ".claude-plugin", "plugin.json"))["version"], "0.30.0")
+
+    def test_raiz_que_e_o_proprio_clone_anuncia_quando_o_pull_muda_a_versao(self):
+        self.publica("0.31.0")
+        raiz = os.path.join(self.clone, "plugins", "metodo")
+        self.assertIn("Plugin metodo atualizado para 0.31.0 nesta sessão", self.correr(raiz=raiz))
+        self.assertNotIn("atualizado para", self.correr(raiz=raiz))  # sem nova mudança, silêncio
 
 
 def ler_versao(clone):

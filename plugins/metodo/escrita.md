@@ -8,12 +8,12 @@ Maneira de escrever (spec 031). Vale para o que escreves no chat para ele, que l
 6. **Sem fecho de cortesia.** Não repitas no fim o que já está acima, nem ofereças ajuda genérica.
 7. **Sempre em português de Portugal.** Também depois de leres erros, logs ou texto em inglês: responde em português e cita o inglês só quando é a mensagem exata que ele precisa de ver.
 
-Molde de uma resposta: 1.ª linha com o resultado (`US2 feita, CI verde`); **Espera por ti** com o que ele decide ou faz, e o link; **A seguir** com o próximo passo, numa linha. Até 10 linhas, fora as listas que ele tem de percorrer.
+Molde de uma resposta: 1.ª linha com o resultado (`US2 — perguntas no chat: feita, CI verde`); **Espera por ti** com o que ele decide ou faz, e o link; **A seguir** com o próximo passo, numa linha. Até 10 linhas, fora as listas que ele tem de percorrer.
 
 No fluxo normal, entre comandos, a 1.ª linha é fixa e o resto segue o molde:
 - respostas recebidas: «percebi isto, a seguir a spec», com o que percebeste numa linha;
-- spec escrita: «Spec 031 escrita»; PR aberta: «PR #12 aberta»;
-- US feita: «US2 feita, CI verde»; CI verde ou CI vermelha: «CI verde, à espera do teu merge» / «CI vermelha: <o quê>».
+- spec escrita: «Spec 031 — maneira de falar: escrita»; PR aberta: «PR #12 — modo seguido: aberta»;
+- US feita: «US2 — perguntas no chat: feita, CI verde»; CI verde ou CI vermelha: «CI verde, à espera do teu merge» / «CI vermelha: <o quê>».
 
 Uma pergunta a ele vai em escolha múltipla, sem parágrafo de enquadramento: o contexto vai na própria pergunta. A lista de perguntas e opções da spec 025, escrita no chat antes do seletor, fica: não é enquadramento.
 

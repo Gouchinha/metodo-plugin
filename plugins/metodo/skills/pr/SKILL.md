@@ -50,6 +50,13 @@ lançador, ao juntar.**
    Passar pela fila deixa o marcador que o hook do `git push` confere (US3 da
    033): sem ele, um push com código é bloqueado. O `AGENTS.md` (ou `CLAUDE.md`, num repo que ainda não converteu) de um repo com
    `verificar:local` diz numa linha o que ele cobre e o que fica só para a CI.
+
+   **O primeiro push recusado por causa do nome** (spec 049): há sessões de
+   nuvem que só podem empurrar para a branch que a app lhes deu. Se o primeiro
+   push de uma branch renomeada for recusado por isso, na raiz do repo
+   `python3 <plugin>/branch.py voltar` (`<plugin>` é a pasta dois níveis acima
+   desta skill; repõe o nome original), push outra vez, e a
+   descrição da PR (ou o resumo para o lote) diz porquê.
 2. **`/code-review`** ao diff da branch.
 3. **`/security-review`** também, quando a mudança toca em autenticação,
    tokens, MCP ou dados vindos de fora. Acaba a pedir que a resposta final
@@ -75,7 +82,8 @@ lançador, ao juntar.**
    - o que muda e que User Stories cobre;
    - `Closes #N` por cada issue que a PR conclui (spec 040): a sub-issue `us`
      da US e, na última US, também a issue `spec`; um pendente `vez:*` que a PR
-     resolve. Sem issue, não se inventa uma;
+     resolve. A issue `spec` só leva `Closes` se não ficar nenhuma sub-issue
+     aberta; senão leva `Refs #N` (spec 047). Sem issue, não se inventa uma;
    - os testes que entraram — e, onde não há teste automático, porquê e como
      se verificou à mão;
    - o que a revisão apontou (`/code-review`, lacunas, `/security-review`)
@@ -111,6 +119,15 @@ descrição diz «Merge: teu — merge: dele».
    sempre: o auto-merge espera. Quando o GitHub funde, responde-se como em
    «Quando ele faz merge» (a lista «Depois do merge, testar», com o estado do
    deploy).
+   **Efeitos do merge (spec 048):** uns minutos depois do merge (com
+   `send_later`, ou quando o evento do merge acordar a sessão), corre
+   `../../efeitos.py verificar <dono>/<repo> <N> --disparar`: confere que a CI da
+   `main` e os testes no terreno (Pendentes) correram e volta a dispará-los uma
+   vez se faltarem. Se não sair 0, outra vez uns minutos depois, com `--issue`
+   (abre a issue `vez:minha` do que continua em falta, sem duplicar). Uma CI
+   vermelha não se redispara: trata-se como qualquer CI vermelha. Na resposta
+   depois do merge, uma linha: «Efeitos do merge: CI e Pendentes ok», ou o que
+   faltou e a issue aberta.
 4. Se ele disser «não fundas» ou «quero ver antes»: `disable_pr_auto_merge` (ou
    o `gh api -X DELETE` abaixo), e a linha da descrição passa a «Merge: teu».
 5. A sessão, a cada push numa PR com auto-merge ligado, volta a correr
@@ -121,6 +138,7 @@ descrição diz «Merge: teu — merge: dele».
    ganhou código num repo com previews), a linha passa a
    «Merge: teu — tem preview».
 6. Nunca `merge_pull_request`: fundir é do GitHub (com a CI) ou dele.
+7. Sempre `merge`, nunca squash nem rebase: o squash da #176 fundiu sem disparar a CI nem o Pendentes (a guarda `guarda-merge-commit.py` nega).
 
 ### Sem a ferramenta MCP: `gh api` (a nuvem)
 
@@ -189,7 +207,9 @@ como acima (no servidor, o `verificar:local` do repo; na nuvem, a regra do passo
 branch, num só, e manda ao lançador, por `send_message`, o resumo que será a
 secção dela na PR única: o que muda e que US cobre, os testes e o que correu
 localmente (e o que não, e porquê), os achados e o destino de cada um, «Depois do
-merge, testar» e as «Decisões provisórias, a rever por ti», se as houver. Fica à
+merge, testar» e as «Decisões provisórias, a rever por ti», se as houver (nas
+issues, cada decisão provisória nasce já como uma issue `vez:tua`, e o resumo
+leva o número; spec 045). Fica à
 espera: o lançador pode devolver-lhe uma falha da CI do lote para corrigir. A PR
 é do lançador, que a junta, verifica e abre, com `Closes` e a versão subida uma
 vez.
@@ -198,7 +218,7 @@ vez.
 
 O que ele lê no fim, pelo guia `escrita.md` do plugin (que não se repete aqui): até 10 linhas, fora as listas que ele tem de percorrer.
 
-- 1.ª linha: o resultado (`PR #12 aberta, CI verde`).
+- 1.ª linha: o resultado (`PR #12 — modo seguido: aberta, CI verde`).
 - **Espera por ti**: o merge dele, com o link da PR e do preview; a lista «Antes do merge, testar» e «Depois do merge, testar» segue por baixo, é uma lista que ele percorre.
 - **A seguir**: a CI e o merge, numa linha.
 
@@ -228,8 +248,8 @@ Depois, um de três destinos, e a descrição da PR diz qual:
 - **Fica para depois** — vira uma issue `ideia` (repo sem `docs/EM-CURSO.md` nem `docs/ideias.md`)
   ou uma linha do `docs/ideias.md` (formato da secção «Formato do
   `docs/ideias.md`» do `/metodo:ideia`), com a referência, ou fica para a
-  pergunta do fim do `/metodo:fecho`. Nunca vai direto para o quadro de
-  pendentes (spec 021).
+  pergunta do fim do `/metodo:fecho` (regime dos ficheiros). Nas issues, se é
+  trabalho para depois e não uma ideia, nasce já como `vez:minha` (spec 045).
 
 Se um achado não se percebe, ou não dá para verificar sem algo que não
 temos, diz-se isso — não se aplica às cegas. E sem cerimónia: nada de "boa
@@ -285,9 +305,13 @@ curta com três coisas por ponto:
 Só o que muda para ele. Uma PR interna (ferramentas, refactor) diz "nada a
 testar na app" em vez de inventar passos.
 
-Esta lista vive na descrição da PR e no relatório do fecho. Não vai para «Por
-confirmar no terreno» (`vez:terreno`, ou o `docs/EM-CURSO.md`), nem ao abrir a PR nem quando ele
-faz merge: só entra se ele a marcar na pergunta do fim do `/metodo:fecho`
+Esta lista vive na descrição da PR e no relatório do fecho, numa secção com o
+título «Depois do merge, testar» e um ponto por item da lista (`- …`). **Nas
+issues** (spec 045), o workflow `pendentes` cria no merge uma issue
+`vez:terreno` por ponto: a sessão não as cria, e numa PR interna escreve-se
+«nada a testar na app» para não nascer nenhuma. **Nos ficheiros**, não vai para
+«Por confirmar no terreno» do `docs/EM-CURSO.md`, nem ao abrir a PR nem quando
+ele faz merge: só entra se ele a marcar na pergunta do fim do `/metodo:fecho`
 (spec 021).
 
 **Quando ele faz merge** — diz que fez, ou o hook de arranque diz que a
@@ -296,6 +320,9 @@ confirma (na nuvem, onde `gh pr` é recusado:
 `gh api "repos/<dono>/<repo>/pulls?state=closed&head=<dono>:<branch>"`, com `merged_at`) — responde-se com essa lista, já com o estado real do
 deploy (o passo 6 do `/metodo:release`): se a versão nova ainda não está no ar,
 dizer quando estará, não mandá-lo testar o que ainda é o código antigo.
+Se o merge foi automático, confere-se também que os efeitos correram
+(`../../efeitos.py`, «Efeitos do merge (spec 048)» no passo 3 do «Merge
+automático»).
 
 ## Perguntas a ele
 

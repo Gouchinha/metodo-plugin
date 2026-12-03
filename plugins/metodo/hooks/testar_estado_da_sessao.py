@@ -1184,6 +1184,115 @@ class Hook(unittest.TestCase):
         self.assertEqual(saida["sessionTitle"], "Títulos das lançadas LANÇADOR")
 
 
+    # --- 051 US1: o título de uma sessão lançada para uma ideia leva o símbolo do modo ---
+
+    def prompt_lancado(self, comeca, modo="seguido"):
+        """Um prompt como o do lancar.py: o nome, a linha do modo e a linha «Começa por …»."""
+        return (f"> Item (ideia de 2026-12-02)\n\n{self.NOME}\n\nModo: {modo} · Merge: dele · Ronda: não\n\n"
+                f"Começa por `{comeca}`. O modo é `{modo}`.")
+
+    def ideia(self, modo="seguido"):
+        return self.prompt_lancado("/metodo:ideia", modo)
+
+    def test_051_ideia_em_seguido_leva_o_simbolo_a_seguir_ao_estado(self):
+        p = self.ideia("seguido")
+        saida = self.primeira([humano(p), *skill("metodo:ideia")], prompt=p)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 💡 triagem ⏩")
+        self.assertIn('"Títulos das lançadas 💡 triagem ⏩"', saida["additionalContext"])
+
+    def test_051_ideia_em_ciclo_leva_o_simbolo_de_pausa(self):
+        p = self.ideia("ciclo")
+        saida = self.primeira([humano(p), *skill("metodo:ideia")], prompt=p)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 💡 triagem ⏸")
+
+    def test_051_ideia_sem_estado_leva_so_o_simbolo(self):
+        saida = self.primeira(prompt=self.ideia("seguido"))
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏩")
+        self.assertIn('"Títulos das lançadas ⏩"', saida["additionalContext"])  # o pedido de arranque também
+
+    def test_051_lancada_para_spec_bug_ou_pendente_nao_leva_simbolo(self):
+        for comeca in ("/metodo:us", "/metodo:depurar"):
+            shutil.rmtree(os.path.join(self.tmp, "metodo-estado"), ignore_errors=True)
+            self.reservar("MONEY 2")
+            p = self.prompt_lancado(comeca, "seguido")
+            saida = self.primeira([humano(p)], prompt=p)
+            self.assertEqual(saida["sessionTitle"], "Títulos das lançadas", comeca)
+
+    def test_051_sessao_aberta_a_mao_nao_leva_simbolo(self):
+        saida = self.mensagem([humano("Modo: seguido"), *skill("metodo:ideia")])
+        self.assertEqual(saida["sessionTitle"], "MONEY 2 💡 triagem")
+
+    def test_051_o_modo_muda_a_meio_e_o_ultimo_manda(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Modo: ciclo")], titulo="Títulos das lançadas ⏩")
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏸")
+
+    def test_051_o_modo_impresso_por_outro_comando_nao_muda_o_simbolo(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        grep = chamada("Bash", {"command": "grep -rn sessao scripts/"},
+                       "scripts/x.py: só esta sessão (nada escrito): --sessao modo=ciclo")
+        self.assertEqual(self.mensagem([humano(p), *grep], titulo="Títulos das lançadas ⏩"), {})
+
+    def test_051_o_modo_impresso_pelo_escolhas_guardar_muda_o_simbolo(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        guardar = chamada("Bash", {"command": "python3 plugins/metodo/scripts/escolhas.py guardar modo ciclo --so-sessao"},
+                          "só esta sessão (nada escrito): --sessao modo=ciclo")
+        saida = self.mensagem([humano(p), *guardar], titulo="Títulos das lançadas ⏩")
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏸")
+
+    def test_051_so_o_simbolo_a_mudar_gera_pedido_a_app(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        self.assertEqual(self.mensagem([humano(p), resposta("ok")], titulo="Títulos das lançadas ⏩"), {})
+        saida = self.mensagem([humano(p), resposta("ok"), humano("Modo: ciclo")], titulo="Títulos das lançadas ⏩")
+        self.assertIn('"Títulos das lançadas ⏸"', saida["additionalContext"])
+        self.assertIn("⏩", saida["additionalContext"])  # a lista de estados diz que o título pode acabar em ⏩ ou ⏸
+
+    def test_051_o_simbolo_fica_com_qualquer_estado(self):
+        p = self.ideia("ciclo")
+        self.primeira([humano(p)], prompt=p)
+        for estado, pr in (("🔵 PR aberto", "OPEN"), ("✅ merged", "MERGED")):
+            shutil.rmtree(os.path.join(self.tmp, "metodo-estado"), ignore_errors=True)
+            self.prs({7: (pr, NADA_A_TESTAR)})
+            saida = self.mensagem([humano(p), *pr_criada(7)], titulo="Títulos das lançadas")
+            self.assertEqual(saida["sessionTitle"], f"Títulos das lançadas {estado} ⏸")
+
+    def test_051_o_simbolo_fica_num_lancador(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        self.depois_de(self.LANCAR, "...")
+        self.prs({7: ("OPEN", "")})
+        saida = self.mensagem([humano(p), *pr_criada(7)], titulo="Títulos das lançadas")
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas LANÇADOR 🔵 PR aberto ⏩")
+
+    def test_051_titulo_da_regra_com_simbolo_troca_se_o_estado_ou_o_modo_mudar(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas 💡 triagem ⏩")
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🔨 US ⏩")
+        saida = self.mensagem([humano(p), resposta("ok")], titulo="Títulos das lançadas ⏸")
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏩")
+
+    def test_051_titulo_dado_a_mao_com_simbolo_nao_se_mexe(self):
+        p = self.ideia("seguido")
+        self.primeira([humano(p)], prompt=p)
+        saida = self.mensagem([humano(p), *skill("metodo:us")], titulo="Títulos das lançadas qualquer ⏩")
+        self.assertNotIn("sessionTitle", saida)
+        self.assertIn("foi dado à mão", saida["additionalContext"])
+
+    def test_051_da_regra_aceita_o_simbolo_no_fim(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("estado_da_sessao", HOOK)
+        es = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(es)
+        for titulo in ("X ⏩", "X ⏸", "X 🔵 PR aberto ⏩", "X 🔨 US2/6 ⏸", "X 🏁 arquivar ⏩", "X 💡 triagem"):
+            self.assertTrue(es.da_regra(titulo, "X"), titulo)
+        for titulo in ("X qualquer ⏩", "X ⏩ ⏸", "X 🔵 PR aberto ⏩ ⏸", "Y ⏩", "X⏩", "X 💡 triagem ⏩ e mais"):
+            self.assertFalse(es.da_regra(titulo, "X"), titulo)
+
     # --- 043 US1: o nome da reserva fica guardado na própria sessão ---
 
     def guardado(self):
@@ -1391,6 +1500,37 @@ class Nuvem035(unittest.TestCase):
         self.env["CLAUDE_CODE_ENVIRONMENT_KIND"] = "bridge"
         self.env["CLAUDE_CODE_REMOTE"] = "true"
         self.nome_declarado('python3 /x/estado-da-sessao.py --nome "SKILL"')
+        self.assertEqual(self.reservas(), {})
+
+    # --- #181: o lançador na nuvem sem reserva (contentor novo): o título ganha « LANÇADOR» pelo pedido
+    LANCAR = 'python3 "/x/hooks/estado-da-sessao.py" --lancador'
+
+    def test_lancador_sem_reserva_pede_o_titulo_e_o_nome(self):
+        saida = self.nome_declarado(self.LANCAR)
+        pedido = saida.get("additionalContext", "")
+        for parte in ("LANÇADOR", "set_session_title", "get_session", "--nome"):
+            self.assertIn(parte, pedido)
+        self.assertIn(HOOK, pedido)  # o caminho absoluto do script
+        self.assertEqual(self.reservas(), {})  # a reserva só nasce do --nome que o Claude corre a seguir
+
+    def test_lancador_com_reserva_na_nuvem_segue_o_caminho_de_sempre(self):
+        self.nome_declarado('python3 /x/estado-da-sessao.py --nome "SKILL"')
+        saida = self.nome_declarado(self.LANCAR)
+        self.assertEqual(self.reservas()["s1"]["nome"], "SKILL LANÇADOR")
+        self.assertIn('"SKILL LANÇADOR" ou "SKILL"', saida["additionalContext"])
+        self.assertNotIn("--nome", saida["additionalContext"])
+
+    def test_nome_do_pedido_cria_a_reserva_e_o_lancador_nao_repete_o_sufixo(self):
+        self.nome_declarado(self.LANCAR)
+        self.nome_declarado('python3 "/x/estado-da-sessao.py" --nome "Claudekit launcher LANÇADOR"')
+        self.assertEqual(self.reservas()["s1"]["nome"], "Claudekit launcher LANÇADOR")
+        saida = self.nome_declarado(self.LANCAR)
+        self.assertEqual(self.reservas()["s1"]["nome"], "Claudekit launcher LANÇADOR")
+        self.assertIn('"Claudekit launcher LANÇADOR"', saida["additionalContext"])
+
+    def test_lancador_sem_reserva_no_servidor_nao_faz_nada(self):
+        self.env["CLAUDE_CODE_ENVIRONMENT_KIND"] = "bridge"
+        self.assertEqual(self.nome_declarado(self.LANCAR), {})
         self.assertEqual(self.reservas(), {})
 
     def test_modo_nome_na_linha_de_comando(self):

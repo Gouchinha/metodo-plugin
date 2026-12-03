@@ -79,6 +79,8 @@ nome-da-sessao.py lê o nome das sessões vivas na reserva (salvo nome dado à
 mão), por isso o nome de antes fica livre logo e a primeira sessão que o
 lançador cria fica com ele (pedido dele, 2026-10-09). O título com o nome de antes continua a ser da
 regra, no CLI e em todos os pedidos à app, até passar a LANÇADOR.
+Na nuvem sem reserva (contentor novo: o ~/.claude é efémero), o hook não sabe o nome: o pedido que
+devolve manda pôr « LANÇADOR» ao título que lá está e correr o --nome com ele, que guarda o nome (#181).
 
 `estado-da-sessao.py --nome "<nome>"` (só na nuvem): o Claude corre-o depois de pôr, com o
 set_session_title, o nome da regra numa sessão de nuvem aberta à mão (o pedido vem do
@@ -128,6 +130,16 @@ NOME_DECLARADO = re.compile(
 # 041: a linha que o /metodo:lancador põe no prompt de cada sessão que lança, sozinha
 NOME_LANCADA = re.compile(r"^Nome da sessão: «([^«»\r\n]+)»[ \t\r]*$", re.MULTILINE)
 RESERVA_S = 120  # como no nome-da-sessao.py: uma reserva recente conta como viva
+# 051: o modo de uma sessão lançada para uma ideia vai no fim do título, a seguir ao estado
+IDEIA_LANCADA = re.compile(r"^Começa por `/metodo:ideia`", re.MULTILINE)
+SIMBOLOS_DO_MODO = {"seguido": "⏩", "ciclo": "⏸"}
+# «Modo: seguido» no início de uma linha (com «- », «* » ou negrito antes), o valor na mesma linha e
+# sem «ou»/«/» a seguir (a pergunta «Modo: ciclo ou seguido?» não é uma resposta).
+MODO_NO_TEXTO = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?(?:\*+)?modo(?:\*+)?[ \t]*:[ \t]*(?:\*+)?[ \t]*(seguido|ciclo)(?!\w)(?![ \t]*(?:/|ou\b))",
+    re.IGNORECASE | re.MULTILINE)
+MODO_NO_ROTULO = re.compile(r"\[(seguido|ciclo)\]", re.IGNORECASE)  # o rótulo da opção do seletor (skill ideia)
+MODO_DA_SESSAO = re.compile(r"--sessao\s+modo=(seguido|ciclo)(?!\w)")  # o que `escolhas.py guardar … --so-sessao` imprime
 COMANDO_MAO = re.compile(r"<command-name>/([\w:-]+)</command-name>")
 SEPARADORES = re.compile(r"&&|\|\||[;|\n]")
 # flags do gh pr merge que levam valor
@@ -186,6 +198,61 @@ def texto_humano(d):
     if isinstance(c, str):
         return c
     return " ".join(b.get("text") or "" for b in c if isinstance(b, dict))
+
+
+def texto_resultado(bloco):
+    c = bloco.get("content")
+    if isinstance(c, list):
+        return " ".join(b.get("text") or "" for b in c if isinstance(b, dict))
+    return c if isinstance(c, str) else ""
+
+
+COMANDO_GUARDAR = re.compile(r"escolhas\.py\s+guardar(?!\w)")  # só o comando que imprime a linha conta
+
+
+def modo_no_transcript(transcript, prompt):
+    """042 US3.7: «seguido», «ciclo» ou None. Pela ordem do transcript, a última palavra manda: uma
+    linha «Modo: …» (mensagens dele e texto visível do Claude), a resposta do AskUserQuestion com o
+    rótulo «[seguido]»/«[ciclo]» e o `--sessao modo=…` que o `escolhas.py guardar … --so-sessao`
+    imprime (tool_result de um Bash cujo comando é esse `escolhas.py guardar`); o prompt de agora é o mais recente."""
+    ultimo = None
+    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
+        seletores, bashes = set(), set()
+        try:
+            with open(transcript, encoding="utf-8", errors="replace") as f:
+                for linha in f:
+                    try:
+                        d = json.loads(linha)
+                    except ValueError:
+                        continue
+                    if mensagem_humana(d):
+                        txt = texto_humano(d)
+                    elif d.get("type") == "assistant":
+                        seletores |= {b.get("id") for b in blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
+                        bashes |= {b.get("id") for b in blocos(d, "tool_use")
+                                   if b.get("name") == "Bash" and COMANDO_GUARDAR.search((b.get("input") or {}).get("command") or "")}
+                        txt = "\n".join(b.get("text") or "" for b in blocos(d, "text"))
+                    elif d.get("type") == "user":
+                        for b in blocos(d, "tool_result"):
+                            if b.get("is_error"):
+                                continue
+                            res = texto_resultado(b)
+                            if b.get("tool_use_id") in seletores:
+                                for m in MODO_NO_ROTULO.finditer(res):
+                                    ultimo = m.group(1).lower()
+                            elif b.get("tool_use_id") in bashes:
+                                for m in MODO_DA_SESSAO.finditer(res):
+                                    ultimo = m.group(1)
+                        continue
+                    else:
+                        continue
+                    for m in MODO_NO_TEXTO.finditer(txt):
+                        ultimo = m.group(1).lower()
+        except OSError:
+            pass
+    for m in MODO_NO_TEXTO.finditer(prompt or ""):
+        ultimo = m.group(1).lower()
+    return ultimo
 
 
 def blocos(d, tipo):
@@ -475,7 +542,12 @@ def estado_conhecido(txt):
 
 
 def da_regra(titulo, nome):
-    """O título é o nome da regra, sozinho ou seguido de um estado conhecido."""
+    """O título é o nome da regra, sozinho ou seguido de um estado conhecido, e (051) de um
+    símbolo do modo no fim."""
+    for simbolo in SIMBOLOS_DO_MODO.values():
+        if titulo and titulo.endswith(" " + simbolo):
+            titulo = titulo[:-len(simbolo) - 1]
+            break
     if titulo == nome:
         return True
     if not titulo or not titulo.startswith(nome + " "):
@@ -579,6 +651,18 @@ def primeira_mensagem(transcript, prompt):
     return humanas[0], len(humanas) == 1 and humanas[0].split() == (prompt or "").split()
 
 
+def simbolo_do_modo(transcript, prompt):
+    """051: «⏩» (seguido) ou «⏸» (ciclo) numa sessão lançada para uma ideia (a primeira mensagem
+    tem a linha do nome e a linha «Começa por `/metodo:ideia`»); vazio nas outras sessões."""
+    try:
+        primeira, _ = primeira_mensagem(transcript, prompt)
+    except OSError:
+        return ""
+    if not (NOME_LANCADA.search(primeira) and IDEIA_LANCADA.search(primeira)):
+        return ""
+    return SIMBOLOS_DO_MODO.get(modo_no_transcript(transcript, prompt), "")
+
+
 def tornar_lancada(sess, transcript, prompt):
     """041: numa sessão lançada, troca a reserva para o nome da ideia (a linha
     "Nome da sessão: «…»" da primeira mensagem), com número se já houver outra viva com ele.
@@ -619,14 +703,20 @@ def tornar_lancada(sess, transcript, prompt):
         return nome, r["antes"], primeira
 
 
+def com_sufixo(nome, estado, simbolo):
+    """O título: o nome, o estado (se houver) e o símbolo do modo (se houver)."""
+    return " ".join(p for p in (nome, estado, simbolo) if p)
+
+
 def se_for(nome, antes=None):
     """'"SKILL LANÇADOR" ou "SKILL"': o nome da regra e, num lançador, o de antes."""
     return f'"{nome}" ou "{antes}"' if antes else f'"{nome}"'
 
 
-def pedido_para_a_app(nome, estado, antes=None):
-    novo = f"{nome} {estado}" if estado else nome
+def pedido_para_a_app(nome, estado, antes=None, simbolo=""):
+    novo = com_sufixo(nome, estado, simbolo)
     estados_texto = ", ".join((*FASES_FIXAS, "🔨 US<n>/<m>", *ESTADOS_PR, ESTADO_ARQUIVAR, *ESTADOS_ANTIGOS))
+    estados_texto += ", e o título pode acabar em ⏩ ou ⏸ (o modo da sessão)"
     return (
         f'Estado desta sessão: {estado or "sem estado"}. O nome dela pela regra dos nomes '
         f'é "{nome}". Antes de responderes, lê o título atual com '
@@ -637,9 +727,9 @@ def pedido_para_a_app(nome, estado, antes=None):
     )
 
 
-def pedido_lancada(nome, estado):
+def pedido_lancada(nome, estado, simbolo=""):
     """041, primeira mensagem: põe o nome sem olhar para o título (ninguém lhe deu nome à mão ainda)."""
-    novo = f"{nome} {estado}" if estado else nome
+    novo = com_sufixo(nome, estado, simbolo)
     return (
         f'Esta sessão foi lançada pelo /metodo:lancador: o nome dela pela regra dos nomes é "{nome}", '
         "e substitui o nome do pedido de arranque. Antes de responderes, muda o título com "
@@ -656,6 +746,21 @@ def pedido_lancador(antes, novo):
         f"session_id). Se for {se_for(novo, antes)}, sozinho ou seguido de um estado conhecido, muda-o "
         f'com set_session_title para "{novo}". Se for outro, foi dado à mão: não mexas. '
         "Não o menciones na resposta."
+    )
+
+
+def pedido_lancador_sem_nome():
+    """#181, só na nuvem: sem reserva (o contentor é efémero) o hook não sabe o nome; pede ao Claude
+    que ponha « LANÇADOR» ao título que lá está e que o guarde com o --nome."""
+    script = os.path.abspath(__file__)
+    estados_texto = ", ".join((*FASES_FIXAS, "🔨 US<n>/<m>", *ESTADOS_PR, ESTADO_ARQUIVAR, *ESTADOS_ANTIGOS))
+    return (
+        f'Esta sessão passou a lançador, mas o hook não tem o nome dela. Lê o título atual com '
+        "mcp__claude-code-remote__get_session (sem argumentos; dá também o session_id). Se tiver um "
+        f"estado no fim ({estados_texto}), tira-o: o nome é o que vem antes dele. Se o nome não acabar "
+        f'já em " {SUFIXO_LANCADOR}", muda o título com set_session_title para "<o nome> {SUFIXO_LANCADOR}". '
+        f'Depois corre no Bash `python3 "{script}" --nome "<o título novo, sem estado>"`, para o hook '
+        "guardar o nome e os estados passarem a chegar ao título. Não o menciones na resposta."
     )
 
 
@@ -787,18 +892,20 @@ def tratar_estado(evento, entrada):
         nome = r.get("nome")
         if nome:
             estado = estado_atual(fase, prs)
+            simbolo = simbolo_do_modo(transcript, entrada.get("prompt") or "")
+            sufixo = com_sufixo("", estado, simbolo)  # o que guardamos: estado + símbolo
             titulo_cli = entrada.get("session_title")
-            novo = f"{nome} {estado}" if estado else nome
+            novo = com_sufixo(nome, estado, simbolo)
             antes = r.get("antes")  # o nome de antes do lançador também é da regra
             da_regra_cli = da_regra(titulo_cli, nome) or bool(antes and da_regra(titulo_cli, antes))
             if evento == "UserPromptSubmit" and da_regra_cli and titulo_cli != novo:
                 saida["sessionTitle"] = novo
             if na_app() and lancada and lancada[2]:
-                saida["additionalContext"] = pedido_lancada(nome, estado)
-                guardado["app"] = estado
-            elif na_app() and (lancada or estado != guardado.get("app", "")):
-                saida["additionalContext"] = pedido_para_a_app(nome, estado, antes)
-                guardado["app"] = estado
+                saida["additionalContext"] = pedido_lancada(nome, estado, simbolo)
+                guardado["app"] = sufixo
+            elif na_app() and (lancada or sufixo != guardado.get("app", "")):
+                saida["additionalContext"] = pedido_para_a_app(nome, estado, antes, simbolo)
+                guardado["app"] = sufixo
 
         guardado["prs"], guardado["resolvidos"] = prs, resolvidos
 
@@ -810,6 +917,10 @@ def tratar_lancador(entrada):
     sess = entrada.get("session_id") or "sem-id"
     mudanca = tornar_lancador(sess)
     if not mudanca:
+        if na_nuvem():  # #181: sem reserva o hook não sabe o nome; o Claude acrescenta o sufixo
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                     "additionalContext": pedido_lancador_sem_nome()}},
+                             ensure_ascii=False))
         return
     with estado_sessao(sess) as guardado:
         guardar_reserva(guardado, reserva(sess))  # 043: a reserva pode sumir antes da mensagem seguinte
@@ -853,7 +964,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--nome":
         sys.exit(modo_nome(sys.argv[2] if len(sys.argv) > 2 else None))
     if len(sys.argv) > 1 and sys.argv[1] == "--lancador":
-        print(f"Esta sessão passa a lançador: o nome ganha \"{SUFIXO_LANCADOR}\" a seguir.")
+        print(f"Esta sessão passa a lançador: o nome ganha \"{SUFIXO_LANCADOR}\" a seguir "
+              "(na nuvem, pelo pedido que o hook devolve).")
         sys.exit(0)
     try:
         main()

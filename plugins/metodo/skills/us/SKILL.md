@@ -43,6 +43,15 @@ código escrito noutro modelo.
   `git pull --ff-only` antes de abrir a branch. Branch nova sai sempre da
   `origin/main` atualizada; se a desta sessão já foi mergeada, o trabalho novo
   vai numa branch nova, não em cima da antiga.
+- **Numa sessão de nuvem, o nome da branch antes do primeiro commit** (spec
+  049): a app dá um nome ao acaso (`claude/<…>`) ou nenhum (HEAD solto). Na
+  raiz do repo (é lá que o git corre), `python3 <plugin>/branch.py renomear --tipo
+  <feat|fix|docs|chore|refactor|test> --resumo "<o assunto, curto>"`, com
+  `<plugin>` a pasta dois níveis acima desta skill, troca-o
+  por `<prefixo>/<tipo>/<resumo>`, mantendo o prefixo da app. Não mexe numa
+  branch que já tem nome com sentido nem numa já empurrada (diz porquê); se
+  mudou, diz-se a ele numa linha. Uma sessão lançada com a branch no prompt
+  usa essa. No servidor não se corre (o `worktree.sh` dá o nome).
 - Só se implementa o que está em `docs/features/`. Não se inventam features.
 - Uma feature de cada vez, branch própria, PR pequeno. Se o `AGENTS.md` (ou `CLAUDE.md`, num repo que ainda não converteu) do
   repo tiver um comando para abrir a branch (ex.: `npm run feature`), usa-se
@@ -152,7 +161,7 @@ com ou sem guarda, não se faz push a meio.
 
 O que ele lê no fim, pelo guia `escrita.md` do plugin (que não se repete aqui): até 10 linhas, fora as listas que ele tem de percorrer.
 
-- 1.ª linha: o resultado (`US2 feita, CI verde`, ou `US2 feita, CI vermelho: <o quê>`).
+- 1.ª linha: o resultado (`US2 — perguntas no chat: feita, CI verde`, ou `US2 — perguntas no chat: feita, CI vermelho: <o quê>`).
 - **Espera por ti**: o que ele decide ou faz, com o link da PR.
 - **A seguir**: a próxima US, ou `/metodo:pr`, numa linha.
 

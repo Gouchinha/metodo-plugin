@@ -435,7 +435,32 @@ class PerguntasNoChat(Base):
         outro = {"questions": [{"question": "Avançamos já com isto?", "header": "Já", "multiSelect": False,
                                 "options": [{"label": "Sim (Recommended)", "description": "a"}, {"label": "Não", "description": "b"}]}]}
         self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                         escrito("nada"), entrada_da_ferramenta=outro))
+                                         escrito("1. Avançamos já com isto?\n- 1a. Sim\n- 1b. Não"),
+                                         entrada_da_ferramenta=outro))
+
+    def test_resumo_em_prosa_depois_da_recusa_recusa_outra_vez(self):
+        # caso real da #200: depois da recusa o Claude escreveu só uma frase de resumo e reabriu o mesmo bloco
+        resumo = "As perguntas de escolha vão no formato do seletor: a linha de folga, o servidor e o custo estimado."
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True), escrito(resumo)),
+                         RECUSA)
+        self.assertIn("um resumo não chega", self.razao.lower())
+        self.assertIn("1a", self.razao)
+
+    def test_lista_com_marcadores_e_rotulos_reescritos_depois_da_recusa_passa(self):
+        reescrita = "1. Outra pergunta?\n  - 1a. Outro rótulo\n  * **1b.** Mais um\n2) Outra ainda?\n- 2a. X\n- 2b. Y"
+        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                         escrito(reescrita)))
+
+    def test_lista_so_antes_da_recusa_nao_conta_para_a_tolerante(self):
+        # a lista completa foi escrita antes da recusa; depois dela só há um resumo
+        self.assertEqual(self.perguntar(escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        escrito("Resumo em prosa.")), RECUSA)
+
+    def test_duas_recusas_no_turno_e_resumo_outra_vez_passa(self):
+        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                         escrito("Um resumo."),
+                                         chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                         escrito("Outro resumo.")))
 
     def test_depois_de_uma_resposta_a_guarda_volta_a_armar(self):
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
@@ -718,8 +743,8 @@ class ModoDaSessao(Base):
     def test_sessao_impressa_ultima_palavra(self):
         self.assertEqual(self.com_modo(
             skill("metodo:ideia"),
-            chamada("Bash", {"command": "x"}, "só esta sessão (nada escrito): --sessao modo=seguido"),
-            chamada("Bash", {"command": "y"}, "só esta sessão (nada escrito): --sessao modo=ciclo")), TRIAGEM)
+            chamada("Bash", {"command": "escolhas.py guardar modo seguido --so-sessao"}, "só esta sessão (nada escrito): --sessao modo=seguido"),
+            chamada("Bash", {"command": "escolhas.py guardar modo ciclo --so-sessao"}, "só esta sessão (nada escrito): --sessao modo=ciclo")), TRIAGEM)
 
     def test_resultado_de_outra_ferramenta_nao_conta(self):
         self.assertEqual(self.com_modo(skill("metodo:ideia"), chamada(

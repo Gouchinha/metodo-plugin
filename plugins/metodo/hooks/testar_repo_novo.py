@@ -18,6 +18,7 @@ import unittest
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(AQUI, "repo-novo.py")
+RAIZ_DO_KIT = os.path.dirname(os.path.dirname(os.path.dirname(AQUI)))
 
 VERIFICAR_FIM = "#!/usr/bin/env bash\necho verificar-fim da cópia do kit\n"
 
@@ -165,16 +166,31 @@ class FicheirosDaBase(Base):
         self.assertIn("runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '[\"ubuntu-latest\"]') }}", w)
         self.assertIn("npm run ci", w)
 
+    def test_escreve_o_workflow_pendentes_gerado_pelo_script(self):
+        """Spec 045, US3.5: o repo novo leva o workflow que passa a vez e cria os testes."""
+        self.base()
+        gerado = subprocess.run([sys.executable, os.path.join(RAIZ_DO_KIT, "plugins", "metodo", "pendentes.py"),
+                                 "workflow"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(self.ler(".github", "workflows", "pendentes.yml"), gerado)
+
     def test_package_json_novo_tem_versao(self):
         self.base()
         self.assertRegex(self.json("package.json")["version"], r"^\d+\.\d+\.\d+$")
+
+    def test_workflow_aceita_workflow_dispatch(self):
+        """Spec 048, US1: a CI da main pode disparar-se à mão."""
+        self.base()
+        w = self.ler(".github", "workflows", "ci.yml")
+        self.assertIn("\n  workflow_dispatch:\n", w[:w.index("\npermissions:")])
 
     def test_workflow_tem_o_job_tag_do_modelo_1a(self):
         self.base()
         w = self.ler(".github", "workflows", "ci.yml")
         tag = w[w.index("\n  tag:"):]
         self.assertIn("needs: verificar", tag)
-        self.assertIn("github.event_name == 'push'", tag)
+        # Corre em push e em workflow_dispatch (na main), nunca em pull_request.
+        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", tag)
+        self.assertNotIn("github.event_name == 'push'", tag)
         self.assertIn("contents: write", tag)
         self.assertIn("group: tag", tag)
         self.assertIn("cancel-in-progress: false", tag)
@@ -189,6 +205,7 @@ class FicheirosDaBase(Base):
         self.assertIn("npm run ci", c)
         self.assertIn("issues", c)
         self.assertIn("vez:", c)
+        self.assertIn("vez:tua|minha|servidor|terreno|app", c)
 
     def test_sem_a_copia_do_kit_e_sem_036_falha_com_o_motivo(self):
         os.remove(os.path.join(self.kit, "scripts", "verificar-fim.sh"))

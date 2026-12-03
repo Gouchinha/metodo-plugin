@@ -24,7 +24,8 @@ Na raiz `~/repos` (que não é repo), fazer isto para cada repo que tenha
 
 **Repo sem `docs/EM-CURSO.md` nem `docs/ideias.md` (spec 040, guia `issues.md`)**: lê-se das issues
 abertas, uma `list_issues` por label e sem `body`: `vez:tua`, `vez:minha`,
-`vez:terreno`, `vez:app` (as secções do quadro), `spec` com as sub-issues `us`
+`vez:servidor` (passos no servidor, spec 045), `vez:terreno`, `vez:app` (as
+secções do quadro), `spec` com as sub-issues `us`
 abertas (as US que faltam), e `ideia` (as por trabalhar). Cruza-se com o git
 como abaixo (uma issue cujo `Closes #N` já entrou na `main` está a fechar-se
 mal: assinala-se em «Parece feito»). **Reservas esquecidas**: issues com
@@ -60,8 +61,8 @@ sessões** é tudo o resto, haja ou não uma sessão viva com ele. Num pendentes
 meio de uma sessão que ainda não mexeu em nada, é tudo de outras sessões.
 
 Cada item de outras sessões leva a sessão que o tem, com o nome e o estado
-(`SKILL 2 🔵 PR aberto`), ligada como manda a regra «Features no chat» do
-hook de arranque (spec 016): `list_sessions` com `mine: true` e, em cada
+(`SKILL 2 🔵 PR aberto`), ligada como manda a regra «Números no chat» do
+hook de arranque (specs 016 e 052): `list_sessions` com `mine: true` e, em cada
 sessão viva, a branch (`get_session`, `current_branches`) contra a branch da
 PR ou o número da spec nos commits, ou a tag `lancado-por` com o item no
 prompt (abaixo). Sem ligação certa, `(sem sessão)`; sem dar para saber,
@@ -103,8 +104,8 @@ dele, se pedir aqui a seguir). Esta skill só lê.
 ## 3. Mostrar
 
 Uma feature citada pelo número leva também o nome e a sessão que a tem
-(`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
-do hook de arranque, spec 016.
+(`015 — versão do plugin no arranque (SKILL 2)`): regra «Números no chat»
+do hook de arranque, specs 016 e 052.
 
 Num lançador, **primeiro de tudo** vem a secção **À tua espera**: uma linha por
 sessão lançada que espera por ele, pelo nome e com o quê (acima), e uma por

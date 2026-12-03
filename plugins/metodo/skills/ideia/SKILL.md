@@ -64,7 +64,11 @@ da spec e a escrita da spec valem nos dois regimes.
 1. Procurar em `docs/features/00X-*.md` uma feature relacionada.
    - Existe: é essa que se detalha.
    - Não existe: novo `docs/features/00X-nome.md`, com o próximo número livre
-     (`ls docs/features/`) e a estrutura das que já existem.
+     (acima do maior em `origin/main` **e** nas branches remotas: `git fetch`
+     e `git ls-tree --name-only origin/<branch> docs/features/` para cada
+     `origin/*`, não só o `ls docs/features/` local) e a estrutura das que já
+     existem. Numa sessão lançada o número escolhe-se assim, sem reserva (spec
+     047).
 2. Antes de escrever, perguntar o que for preciso para perceber o que ele
    quer: fluxo, dados, quem acede, casos limite. Não assumir.
    **De que depende** decide-se aqui, como o resto (spec 034): se a spec
@@ -138,7 +142,10 @@ da spec e a escrita da spec valem nos dois regimes.
    as novas e o total novo — ou volta a existir, se a spec estava toda
    implementada.
 7. A spec vai num commit próprio (`docs:`), separado da implementação, com a
-   linha do EM-CURSO e a saída do `ideias.md` no mesmo commit.
+   linha do EM-CURSO e a saída do `ideias.md` no mesmo commit. Numa sessão de
+   nuvem, antes desse commit, a branch ganha nome com sentido (spec 049):
+   na raiz do repo, `python3 <plugin>/branch.py renomear --tipo <docs, ou feat em seguido>
+   --resumo "<a ideia, curta>"`, como no `/metodo:us` («Antes do código»).
 8. Antes desse commit, apagar os anexos órfãos (ver «Anexos») e dizer
    quantos saíram.
 
@@ -192,7 +199,7 @@ aceitou. As que ficaram fora do âmbito desta ronda continuam lá.
 
 O que ele lê no fim, pelo guia `escrita.md` do plugin (que não se repete aqui): até 10 linhas, fora as listas que ele tem de percorrer.
 
-- 1.ª linha: o resultado (`Spec 031 escrita`, ou `Faltam 2 respostas tuas`).
+- 1.ª linha: o resultado (`Spec 031 — maneira de falar: escrita`, ou `Faltam 2 respostas tuas`).
 - **Espera por ti**: aprovar a spec (link do commit ou da PR) ou as decisões em aberto.
 - **A seguir**: `/metodo:us` quando ele mandar implementar.
 

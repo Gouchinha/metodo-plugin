@@ -44,6 +44,7 @@ dele, que Projects v2 é GraphQL).
 Testes: testar_repo_novo.py.
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -67,6 +68,9 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # À mão (spec 048): repõe o que um merge não disparou. Na main corre o
+  # verificar e a tag, como num push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -86,7 +90,7 @@ jobs:
   # lançamento, e este job põe a tag `X.Y.Z` (sem `v`) no commit que a trouxe, se
   # ainda não existir. Só aqui há escrita no repo.
   tag:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: verificar
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["ubuntu-latest"]') }}
     permissions:
@@ -179,7 +183,7 @@ def claude_md(nome, descricao, servico=False):
 
 - O método é o do plugin `metodo` (ativo pelo `.claude/settings.json`): spec em `docs/features/`, testes primeiro, uma PR por feature.
 - Antes de dar algo por feito: `npm run ci` (é o que a CI corre).
-- O estado do trabalho vive em issues do GitHub, com as labels `ideia`, `bug`, `pergunta`, `spec`, `us`, `em-curso` e `vez:tua|minha|terreno|app`; não há `docs/ideias.md` nem `docs/EM-CURSO.md` (spec 040).
+- O estado do trabalho vive em issues do GitHub, com as labels `ideia`, `bug`, `pergunta`, `spec`, `us`, `em-curso` e `vez:tua|minha|servidor|terreno|app`; não há `docs/ideias.md` nem `docs/EM-CURSO.md` (spec 040 e 045).
 - Nunca `--no-verify`, nem desligar um teste para passar.
 {mcp}"""
 
@@ -258,6 +262,16 @@ cd "$(dirname "$0")/.."
 docker compose pull --quiet
 docker compose up -d
 """
+
+
+def workflow_pendentes():
+    """O workflow `pendentes` (spec 045), tal como o gera o plugins/metodo/pendentes.py,
+    importado por caminho a partir deste hook."""
+    caminho = os.path.join(os.path.dirname(AQUI), "pendentes.py")
+    spec = importlib.util.spec_from_file_location("pendentes", caminho)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo.workflow_deste_script()
 
 
 def escrever(repo, relativo, texto, executavel=False):
@@ -354,6 +368,7 @@ def base(args):
     escrever(repo, "previews.json", json.dumps(previews, indent=2) + "\n")
     package_json(repo, nome)
     escrever(repo, os.path.join(".github", "workflows", "ci.yml"), WORKFLOW)
+    escrever(repo, os.path.join(".github", "workflows", "pendentes.yml"), workflow_pendentes())
     if args.servico:
         escrever(repo, "docker-compose.yml", compose(nome, args.porta, args.postgres, args.redis))
         escrever(repo, ".env.example", env_exemplo(args.porta, args.postgres))

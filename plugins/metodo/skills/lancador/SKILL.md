@@ -43,8 +43,9 @@ muda é o que ela vê:
   clone, e na nuvem só há o do repo da sessão; nos outros, pela API
   (`gh api repos/<dono>/<repo>/contents/docs/EM-CURSO.md -H "Accept:
   application/vnd.github.raw"`).
-- **A folga** (passo 3) só tem a linha do load e da fila no servidor; na nuvem
-  diz só as sessões ativas no servidor e o teto.
+- **A folga** (passo 3) só aparece quando diz alguma coisa; na nuvem, só as
+  sessões ativas no servidor e o teto, e só com itens para o servidor (o load
+  e a fila são do servidor).
 - **Juntar um lote** (passo 7) precisa do clone do repo do lote: o da sessão,
   ou acrescenta-se com `mcp__claude-code-remote__add_repo` (`access: "push"`),
   que diz como o clonar, e `register_repo_root` depois de clonar. **Nunca
@@ -67,7 +68,8 @@ hook do estado troca o nome desta sessão de `SKILL` para `SKILL LANÇADOR`
 (ou `REPOS LANÇADOR`, `MONEY 2 LANÇADOR`…) e liberta o nome que ela tinha:
 num lançador `SKILL`, a primeira sessão lançada fica `SKILL`, as outras
 `SKILL 2`, `SKILL 3`… Na app, segue o pedido que o hook devolve para mudar o
-título.
+título. Na nuvem, se o hook não tiver nome guardado (contentor novo), o pedido
+manda pôr « LANÇADOR» ao título que lá está e guardá-lo com o `--nome`.
 
 O hook dos nomes lê a reserva, por isso o nome fica livre logo. Mas um
 `nome-da-sessao.py` anterior a 2026-10-09 lia o título do registo, que só
@@ -89,14 +91,49 @@ Como no `/metodo:pendentes` (pull primeiro, cruzar com o git), mas só entram:
 issues abertas, com `list_issues` por label e sem `body`: `vez:minha`
 (`vez:tua`, `vez:terreno` e `vez:app` ficam de fora), as sub-issues `us`
 abertas agrupadas por `spec` (`[SKILL] implementar 007 — … (faltam US1–US3)`)
-e as `ideia`.
+e as `ideia`. **`vez:servidor`** (spec 045): um lançador no servidor
+propõe-nas como as `vez:minha`, sempre para o servidor; um lançador na nuvem
+deixa-as de fora e diz numa linha quantas esperam
+(`3 passos de servidor à espera de um lançador no servidor`).
+
+**Ordem da lista** (spec 045): primeiro o que desbloqueia outras coisas (as
+dependências, abaixo, incluindo a linha `Depende de: #N` do corpo de uma
+issue), e, entre as que estão prontas, a issue mais antiga primeiro
+(`created_at`). Sem labels de prioridade nem ordem à mão.
 
 **Fica de fora o que tem a label `em-curso`**: outra sessão já o reservou. Se
 uma tem `em-curso` mas nenhuma branch nem PR aberta, diz-se numa linha (reserva
 esquecida) e fica de fora até ele decidir. O que parece já feito (commit ou PR
 integrada que bate com a entrada) também não entra: diz-se numa linha no fim,
-com a prova. Na raiz `~/repos` faz-se para cada repo; na nuvem, para os repos a
+com a prova (triagem, abaixo). Na raiz `~/repos` faz-se para cada repo; na nuvem, para os repos a
 que o lançador chega (acima).
+
+### Triagem: o que já está feito ou não é preciso (spec 046)
+
+Antes da lista, as issues candidatas `ideia`, `vez:minha` e `bug` (não as
+`spec` nem as `us`: os `Refs #N` delas são trabalho a meio) passam pelo
+script do plugin, a partir da pasta desta skill:
+
+```
+python3 ../../triagem.py --repo <dono/repo> --pasta <clone do repo> N [N ...]
+```
+
+O `--pasta` é o clone do repo das issues, já com o pull do passo 2 (sem ele, a
+linha diz que os commits na main não foram vistos). Faz uma só listagem das
+PRs do repo e lê os comentários de cada issue; só conta uma PR ou um commit que
+a feche ou refira (`Closes`, `Fixes`, `Refs #N`) ou a tenha no título, e
+devolve uma linha por issue:
+
+- **parece feito** (uma PR fundida ou commits na `origin/main` que a citam):
+  sai da lista e vai para uma linha à parte, «Parece feito, fica de fora»,
+  com a prova (`#159 — PR #170 fundida; 3 commits na main`). Ele pode dizer
+  «lança o #159 na mesma»;
+- **não é preciso** (um comentário dele como «por agora está bom»): sai da
+  lista e o lançador **propõe fechá-la** como `not_planned`, citando o
+  comentário (`#158 — disseste «por agora está bom» (2026-11-30): fecho?`). Só
+  fecha com o «sim» dele a essa proposta, com um comentário a dizer o motivo e
+  a data;
+- **limpo** ou **sem acesso ao GitHub**: entra na lista como antes.
 
 ### De que depende cada item (spec 034)
 
@@ -110,6 +147,8 @@ retrabalho. Por isso, antes da lista, decide-se de que depende cada item:
   o `AGENTS.md` (ou `CLAUDE.md`) indicar): uma fase posterior depende das
   anteriores ainda por fundir. Se a linha e o README se contradizem, não
   ganha nenhum dos dois: pergunta-se (passo 3);
+- **issue com `Depende de: #N` no corpo** (spec 045): por satisfazer enquanto
+  a `#N` estiver aberta; lê-se o corpo só das issues que vão para a lista;
 - **ideia ou pendente** — o texto dele: quando cita uma feature ainda por
   fundir ou diz que assenta noutra, ou quando reescreve a mesma spec ou
   skill que uma PR aberta está a mudar (`gh pr list` e os ficheiros de cada
@@ -142,30 +181,62 @@ A resposta a uma spec sem «Depende de» vale para este lançamento e **não
 muda a spec** — o lançador não escreve specs. Diz-se numa linha que a spec
 ficou sem a linha, para se pôr com `/metodo:ideia`.
 
-### A folga da máquina e da CI (spec 033)
+### A folga da máquina e da CI (spec 033, spec 050)
 
-Por cima da lista, uma linha com a folga, para ele ver antes de escolher.
-**No servidor:**
+Por cima da lista, uma linha com a folga, para ele ver antes de escolher, **só
+quando tem alguma coisa que mude a escolha**. Cada parte entra se, e só se,
+diz algo. **Sem nada para dizer não há linha: nem `nuvem:` nem `servidor:`
+sozinhos.** Com alguma parte, a linha fica por cima da lista, com o prefixo do
+sítio (`servidor:` / `nuvem:`) e só as partes que se aplicam, separadas por `·`.
 
-`servidor: load 3.2 em 4 núcleos · fila 1/2 a correr, 0 à espera · 3 sessões
-ativas no servidor (teto 5) · CI do taskmanager: nível GitHub`
+**No servidor**, com tudo a dizer alguma coisa:
+
+`servidor: load 9.1 em 4 núcleos, acima do dobro · fila 2/2 a correr, 1 à
+espera · 3 sessões ativas no servidor (teto 5) · CI do taskmanager: nível
+Ubicloud · taskmanager: PR por feature, do repo`
 
 **Na nuvem** não há load nem fila (o CPU do servidor não se mede daqui, e o
-da nuvem é de cada sessão) nem nível da CI, por isso a linha diz só as sessões
-ativas no servidor e o teto, que valem para os itens que forem para o
-servidor: `nuvem: 3 sessões ativas no servidor (teto 5)`.
+da nuvem é de cada sessão) nem nível da CI, por isso a linha diz só as
+sessões ativas no servidor e o teto, que valem para os itens que forem para o
+servidor (e a estratégia de PR, quando não vem do global):
+`nuvem: 3 sessões ativas no servidor (teto 5)`.
 
-- **load** (`/proc/loadavg`, 1 min, e o `nproc`) e **fila** (os locks
-  `/tmp/metodo-verificar-*.lock` tomados e os `fila.sh` à espera; vagas: metade
-  dos núcleos, ou `METODO_VAGAS`): só no servidor.
-- **sessões ativas no servidor**: as de `list_sessions` com `mine: true`,
-  num ambiente `bridge`, com `status_bucket` `working`; as lançadas na nuvem
-  (`anthropic_cloud`) **não contam**. Igual nos dois sítios.
-- **CI**: só no servidor. O nível vem da variável `RUNNER_LABELS` de cada repo
-  da lista (`gh variable get RUNNER_LABELS`): `ubuntu-latest` é o GitHub, uma
-  label `ubicloud-*` é a Ubicloud (spec 024; cada CI ali custa dinheiro, e a
-  linha sugere os lotes). **Na nuvem não se tenta ler a variável**: o proxy
-  recusa `actions/variables`, e a linha omite o nível da CI.
+- **sessões ativas no servidor e teto**: só aparecem se pelo menos um item da
+  lista vai para o servidor (`· servidor`, por motivo fixo ou escolha). Num
+  lançamento só de nuvem não aparecem. As sessões são as de `list_sessions`
+  com `mine: true`, num ambiente `bridge`, com `status_bucket` `working`; as
+  lançadas na nuvem (`anthropic_cloud`) **não contam**. Igual nos dois sítios.
+  A regra do teto (lançar até lá, o resto `(à espera de vaga)`) não muda.
+- **load** (`/proc/loadavg`, 1 min, e o `nproc`): só no servidor, e só aparece
+  acima do dobro dos núcleos, com o aviso de que está acima do dobro. Abaixo
+  não aparece.
+- **fila** (os locks `/tmp/metodo-verificar-*.lock` tomados e os `fila.sh` à
+  espera; vagas: metade dos núcleos, ou `METODO_VAGAS`): só no servidor, e só
+  aparece com algum `fila.sh` à espera. Com vagas livres não aparece.
+- **nível da CI**: só no servidor, e só para os repos da lista na Ubicloud
+  (`ubicloud-*` no `RUNNER_LABELS`, lido de cada repo com `gh variable get
+  RUNNER_LABELS`; spec 024: cada CI ali custa dinheiro, e a linha sugere os
+  lotes). Um repo no GitHub (`ubuntu-latest`) não aparece. **Na nuvem não se
+  tenta ler a variável**: o proxy recusa `actions/variables`, e a linha omite o
+  nível da CI.
+- **estratégia de PR** (spec 038): só num repo cujo valor não vem do global
+  (do repo ou da sessão), com a origem: `taskmanager: PR por feature, do
+  repo`. Vinda do global não aparece, e sem valor em lado nenhum
+  (`por-feature (sem valor: como hoje)`) conta como o global: também não
+  aparece. Só aparece um valor que vem do repo ou da sessão.
+
+**As linhas que não são de folga não mudam**: `<repo>: sem acesso daqui, não o
+vi`, a de um repo sem PR única (CI no `push` de qualquer branch) e a das
+escolhas que faltam saem sempre que se aplicam, com ou sem linha de folga.
+
+**Uma lista sem linha nenhuma**: um lançamento só de nuvem, com a estratégia
+de PR vinda do global, abre direto na lista, sem nem `servidor:` nem `nuvem:`:
+
+```
+Lançar (2 itens):
+1. «Ordem das features» — implementar 031 — Sonnet · nuvem · custo médio · tempo médio
+2. «Títulos das lançadas» — corrigir os títulos — Sonnet · nuvem · custo baixo · tempo curto
+```
 
 **O teto é de 5 sessões no servidor** (o número dele, 2026-11-29; vale também
 a partir de um lançador de nuvem): lança-se na mesma resposta até lá chegar. O
@@ -203,8 +274,13 @@ uma só ronda, e guarda-se o que ele responder).
   `previews/legado.json`. Um valor guardado ou dito na lista ganha.
 - **Estratégia de PR** (`pr`: por-feature | unica). Lê-se uma vez por repo,
   com `escolhas.py efetivo pr` (corrido na pasta do repo, para ler o
-  `docs/escolhas.md` dele), e diz-se a origem numa linha
-  (`escolhas.py linha pr`: «Estratégia de PR: unica, do repo»):
+  `docs/escolhas.md` dele), e só entra na linha da folga num repo cujo valor
+  não vem do global, com a origem. `por-feature (sem valor: como hoje)` conta
+  como o global: não aparece; só aparece um valor do repo ou da sessão. A parte
+  escreve-se `<repo>: PR <valor>, do <origem>` (ex. `taskmanager: PR por
+  feature, do repo`), com a origem tirada de `escolhas.py linha pr` («Estratégia
+  de PR: unica, do repo»); não se cola a saída do `escolhas.py linha pr` tal e
+  qual, porque não diz o repo (ver «A folga da máquina e da CI»):
   - **`por-feature`**, ou sem valor (`por-feature (sem valor: como hoje)`): o
     lançador faz o que sempre fez, uma PR por feature (cada sessão abre a
     sua), e nada do que está abaixo, em «Lotes», muda;
@@ -273,8 +349,8 @@ o resto desta secção não se aplica.
   juntar, não tem lote: a PR de docs de cada uma é a entrega, como sempre.
   Cada lote tem uma linha de cabeçalho (`Lote A — [SKILL] 3 sessões, uma PR`)
   e por baixo os itens numerados, como sempre.
-- **Quantos lotes.** A lista diz-o numa linha por cima: `3 lotes (A: 4
-  sessões, B: 2, C: 1), uma PR cada`. Com o lançamento todo no ar, ele vê UMA
+- **Quantos lotes.** Não há linha com a contagem: o cabeçalho de cada lote já
+  diz quantas sessões e que é uma PR. Com o lançamento todo no ar, ele vê UMA
   coisa por lote (passo 7): «Lote A pronto, CI verde: #N — funde».
 - **Dependências.** Uma feature que depende de outra que está na lista
   (como o passo 2 as lê) **não entra no lote dela**: vai para um lote
@@ -304,8 +380,8 @@ o resto desta secção não se aplica.
 ### A lista
 
 Uma feature citada pelo número leva também o nome e a sessão que a tem
-(`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
-do hook de arranque, spec 016.
+(`015 — versão do plugin no arranque (SKILL 2)`): regra «Números no chat»
+do hook de arranque, specs 016 e 052.
 
 Uma lista numerada, uma linha por item, em linguagem de negócio, com o repo
 na raiz (`[MONEY] …`), o nome que a sessão vai ter entre «» antes da descrição
@@ -334,6 +410,23 @@ preview **não manda o item para o servidor**. Ele liga e desliga por item na
 mesma resposta: `3 preview`, `3 sem preview`, `todas preview`. Num lote, a PR
 leva a label se algum item dele for «com preview».
 
+**O custo e o tempo** vêm no fim da linha, depois do ambiente e do preview
+(spec 050): `· custo <baixo|médio|alto> · tempo <curto|médio|longo>`, como em
+`3. «Ordem das features» — implementar 031 — Sonnet · nuvem · custo médio · tempo médio`.
+É uma escala grosseira, sem números: não inventa euros, tokens nem horas. O
+tamanho do item (pequeno, médio, grande) dá o tempo; o custo é o mesmo
+tamanho, um degrau acima se o modelo for Opus. A escala sai do
+`lancar.py estimativa --tipo <pendente|ideia|bug|spec> [--us <n>] [--modo <ciclo|seguido>] --modelo <opus|sonnet|haiku>`,
+um comando por item (`--us` é o número de US por fazer da spec; `--modo` é o
+da ideia): o lançador não a calcula de cabeça. Uma ideia sem sufixo (`3s`/`3c`)
+mostra na lista o intervalo, porque ele ainda não escolheu o modo (corre-se o
+`lancar.py estimativa` sem `--modo`: `custo baixo a médio · tempo curto a
+médio`); com sufixo, o do modo do sufixo. Depois da resposta dele, a
+estimativa de cada item recalcula-se (novo `lancar.py estimativa`) sempre que o
+modelo ou o modo do item mudou ou ficou decidido: a resposta geral do modo, a
+exceção `3 seguido`/`3 ciclo`, o sufixo ou um modelo corrigido; e o resumo do
+que se lançou leva o valor recalculado.
+
 Por baixo do cabeçalho da lista, uma linha explica os sufixos, só para ideias
 por especificar: `3s` lança a ideia 3 em `seguido` (a sessão faz a spec, a
 implementação e a entrega), `3c` lança-a em `ciclo` (a sessão para na spec) e
@@ -359,11 +452,21 @@ item faz, não o ficheiro em que mexe), sem repo — também na raiz —, sem n�
 de spec, sem emoji e sem `«` `»`. Dois itens da mesma lista não têm o mesmo
 nome, nem o de uma sessão viva: os títulos das de `list_sessions` (`mine:
 true`), do servidor e da nuvem, comparados sem o estado à frente (`🔨 US2/6`,
-`🔵 PR aberto`…) e sem diferenças de maiúsculas e acentos. Uma sessão de nuvem
+`🔵 PR aberto`…, nem o `⏩` ou `⏸` em que o título de uma ideia lançada pode acabar, o modo da spec 051) e sem diferenças de maiúsculas e acentos. Uma sessão de nuvem
 não vê as reservas do servidor, por isso é aqui que o nome fica livre entre as
 duas (spec 035). Ele responde com os números, ou "todas" (é a resposta por
 omissão). Mesmo que ele já tenha dito "lança tudo" no pedido, mostra-se a
-lista e espera-se pelo "sim" (passo 1). Escolha em texto e não em
+lista e espera-se pelo "sim" (passo 1). **É um guarda, não só uma regra**
+(spec 046): o hook `guarda-sim-a-lista.py` recusa o `create_session` sem uma
+resposta dele **depois da última lista** (uma mensagem com números, «todas»,
+«sim» ou «lança», ou o mesmo em texto livre no seletor). Escolher modo, merge
+ou ronda (ou outra opção do seletor) não conta: com essas respostas e sem a
+escolha dos itens, pede-se a escolha e espera-se. O «sim» vale para os que
+esperam (passo 6) até haver lista nova; o «lança mais isto» (passo 8) pede
+outro. Por isso a lista sai sempre no formato `N. «nome» — …`: é por ele que o
+hook a reconhece. **Esse formato é só para propor itens**: um ponto de situação
+(o que corre, o que espera) usa outro, senão conta como lista nova e os que
+esperam ficam presos à espera de outro «sim». Escolha em texto e não em
 AskUserQuestion: uma lista de mais de quatro itens não cabe nas opções.
 
 Se dois itens mexem claramente no mesmo código ou dependem um do outro,
@@ -377,8 +480,8 @@ central (passo 4, «Pontos de conflito»); se ele não juntar, entram com
 Lançam-se agora só os itens **sem dependência por satisfazer** (passo 2) e
 até ao **teto de sessões no servidor** (passo 3); os que passam do teto
 ficam `(à espera de vaga)`. Só os itens que vão para o servidor contam: os de nuvem não contam para o teto e
-lançam-se logo (spec 035). Os que esperam ficam para o passo 6, mas os números de spec deles
-reservam-se já, no mesmo momento que os dos outros (abaixo).
+lançam-se logo (spec 035). Os que esperam ficam para o passo 6, mas as migrações deles
+reservam-se já, no mesmo momento que as dos outros (abaixo).
 
 ### Onde corre cada sessão (spec 035)
 
@@ -426,8 +529,8 @@ resolve-se ficando com a da `main` e voltando a subir com `versao.py subir`;
 num lote ninguém lhe toca).
 
 **Migrações:** num repo com migrações numeradas, reserva-se um número por
-sessão que vá criar uma, como os números de spec (livre acima do maior na
-`origin/main` e nas branches remotas): vai em `--migracao`. Cada outro ponto em
+sessão que vá criar uma (livre acima do maior na `origin/main` e nas branches
+remotas): vai em `--migracao`. Cada outro ponto em
 comum vai em `--conflito "<a sessão com que o partilha e o que fazer>"` (ex.:
 `"partilhas o lancador/SKILL.md com a sessão da 032: antes de dar a entrega
 por pronta, faz rebase e mantém o que ela já mudou"`), no prompt de cada sessão
@@ -465,6 +568,15 @@ todas na mesma resposta:
   aparecer à frente do nome. Com `title`, o hook dos nomes tratava-o como dado
   à mão e perdia-se o estado. Na nuvem o hook dos nomes não corre (é do
   servidor): o hook do estado cria a reserva, com o nome dessa linha (spec 035).
+- **A branch, na nuvem** (spec 049): cada sessão de nuvem nasce numa branch com
+  sentido, `<prefixo>/<tipo>/<resumo>`. A partir desta pasta,
+  `python3 ../../branch.py nome --tipo <t> --resumo "<nome da sessão>"
+  [--atual <branch deste lançador>]` dá o nome: tipo pelo item (bug → `fix`;
+  ideia em `ciclo` → `docs`; ideia em `seguido`, spec e pendente → `feat`, ou
+  `chore` se o item não é de produto); o prefixo é o da branch deste lançador,
+  se tiver uma (`--atual`), senão `claude`. O **mesmo** nome vai em `--branch`
+  ao `lancar.py` e em `outcome_branch` ao `create_session`. No servidor não vai
+  (o `worktree.sh` dá o nome).
 - **Ambiente** (o que a lista disse, passo 3, com as correções dele).
   **Servidor**: o ambiente `bridge` do repo, com nome `<servidor>:<repo>:<código>`
   (`list_environments`) — não o de um worktree. Dentro de um repo, se esta
@@ -476,11 +588,9 @@ todas na mesma resposta:
   (`https://github.com/<dono>/<repo>`). O modelo e a tag `lancado-por:` são os
   mesmos do servidor. Nunca o `Default`: sem ambiente `nuvem` o item vai para
   o servidor.
-- **Números de spec**: num repo com `docs/features/`, reservar um número
-  livre por cada ideia (`--numero-spec`), para as sessões em paralelo não
-  escolherem o mesmo: acima do maior em `origin/main` **e** nas branches
-  remotas (`git fetch` e `git ls-tree --name-only <branch> docs/features/`
-  para cada `origin/*`); uma spec numa PR aberta já ocupa o número.
+- **Números de spec**: o lançador não reserva números de spec (spec 047). A
+  sessão escolhe o número quando escreve a spec, e as colisões resolvem-se ao
+  juntar (abaixo).
 - **O prompt monta-se com o script, não à mão.** Para cada sessão, a partir
   desta pasta, `python3 ../../lancar.py prompt …` imprime o prompt completo, e
   é isso que vai em `prompt` do `create_session`. O lançador decide o quê e por
@@ -491,15 +601,20 @@ todas na mesma resposta:
   a linha das escolhas ou se `--lote` vier sem `--lancador`: corrige-se a
   chamada, não se acrescenta o que falta à mão.
 
+  `python3 ../../lancar.py fecha --dados <ficheiro.json|->` imprime as linhas
+  `Closes`/`Refs` da PR do lote a partir das sub-issues (spec 047; ver «Juntar
+  e abrir a PR», passo 5).
+
   ```
   python3 ../../lancar.py prompt --tipo ideia|spec|bug|pendente \
     --repo <dono>/<repo> --item "<o item, tal como está escrito>" [--issue N] \
     --nome "<nome da lista>" --modo seguido|ciclo --merge dele|automatico \
     --ronda nao|sim --ambiente nuvem|servidor \
-    [--lote A --lancador <id deste lançador>] [--paralelas "<itens das outras>"] \
-    [--spec <caminho> --us "US1–US3"] [--numero-spec N] [--migracao N] \
+    [--lote A --lancador <id deste lançador> --branch-lote <branch>] [--paralelas "<itens das outras>"] \
+    [--spec <caminho> --us "US1–US3"] [--migracao N] \
     [--conflito "<ponto em comum e o que fazer>"]... [--preview] \
-    [--espera-entrou "a 030 entrou na main com a PR #120"]
+    [--espera-entrou "a 030 entrou na main com a PR #120"] \
+    [--branch <prefixo>/<tipo>/<resumo>]
   ```
 
   `--item` é o texto copiado exatamente, com a data e de onde vem (a issue,
@@ -507,7 +622,9 @@ todas na mesma resposta:
   com as correções dele. `--modo`, `--merge` e `--ronda` são os do
   lançamento (acima), com a exceção por item e os sufixos `s`/`c`, e vão em
   **todos** os prompts. `--lote` e `--lancador` (o id de `get_session` sem
-  argumentos) vão nas sessões que o lote apanha; sem lote (repo `por-feature`,
+  argumentos) vão nas sessões que o lote apanha, com `--branch-lote <branch>`:
+  a branch onde o lançador vai juntar (a fixa da sessão dele, ou a `lote/…` que
+  vai criar), para as sessões saberem onde vai parar o trabalho; sem lote (repo `por-feature`,
   item urgente, repo só com ideias em `ciclo`, item tirado por ele) não vão, e
   a sessão abre a sua PR. `--paralelas` diz quantas sessões há neste repo e
   os itens delas; `--espera-entrou` é só do passo 6; `--preview` é o `· com
@@ -596,7 +713,7 @@ assim que a anterior funde, sem ele voltar ao lançador.
   aparece, subscreve-se.
 - **Lançar quando funde.** Quando chega o merge da **última** dependência
   por satisfazer de um item, lança-se sem perguntar, com as regras do passo 4
-  (modelo, tag `lancado-por`, o número reservado, `--espera-entrou`) e **as
+  (modelo, tag `lancado-por`, a migração reservada, `--espera-entrou`) e **as
   respostas do lançamento** (modo, merge e ronda: não se voltam a perguntar).
   As dependências satisfeitas saem da vigia (`unsubscribe_pr_activity` quando
   já ninguém espera por ela). Em cadeia (a 032 espera pela 031, que espera
@@ -672,15 +789,24 @@ Quando **todas** as sessões do lote avisaram (o resumo chega por
 `send_message`), o lançador, no clone do repo (o worktree no servidor; o clone
 do contentor na nuvem, que é o da sessão ou se acrescenta com `add_repo`):
 
-1. `git fetch`, cria a branch de integração `lote/<AAAA-MM-DD>-<letra>`
-   (`lote/2026-11-29-a`) a partir da `origin/main` atualizada, e faz `git
-   merge` de cada branch das sessões, **uma de cada vez, pela ordem da lista**;
+1. `git fetch`, escolhe a branch de integração e faz `git merge` de cada
+   branch das sessões, **uma de cada vez, pela ordem da lista**. A branch é a
+   branch de desenvolvimento fixa da sessão do lançador, quando as instruções
+   da sessão dizem em que branch trabalhar (sessão de nuvem), recomeçada a
+   partir da `origin/main` atualizada se já tem um lote fundido (o que pede
+   `git push --force-with-lease`, que só leva história já fundida; e se essa
+   branch ainda tem uma PR de lote aberta, não se reutiliza: usa-se
+   `lote/<data>-<letra>`). Sem branch fixa, `lote/<AAAA-MM-DD>-<letra>` (`lote/2026-11-29-a`), a partir da
+   `origin/main` atualizada (spec 047);
 2. resolve ele os conflitos entre features. Se a resolução obrigar a decidir
    comportamento (e não só a juntar linhas), pergunta-se a ele em
    `AskUserQuestion`, com as duas leituras como opções. Os conflitos no
    `docs/EM-CURSO.md` e no `docs/ideias.md` resolvem-se ficando com as
    linhas que as outras já tiraram. **Migrações** com o mesmo número em duas
-   sessões: renumera-se a segunda (e o que lhe aponta);
+   sessões: renumera-se a segunda (e o que lhe aponta). **Specs** do lote com
+   o mesmo número: renumera-se a segunda (o ficheiro, o título, as ligações que
+   lhe apontam e o corpo da issue); se a `main` entretanto ganhou esse número,
+   renumera-se a do lote;
 3. **sobe a versão uma vez**, depois dos merges e antes da verificação
    completa: `python3 <plugin>/versao.py subir` (a partir da pasta desta skill,
    `../../versao.py`) e o commit `chore: versão X.Y.Z`. O incremento sai dos
@@ -701,8 +827,20 @@ do contentor na nuvem, que é o da sessão ou se acrescenta com `add_repo`):
    - num item «com preview» (passo 3), a label `preview` e a linha de que o
      endereço aparece num comentário da PR em minutos; num repo com
      previews, «Antes do merge, testar» por feature;
-   - com o quadro em issues (spec 040), um `Closes #N` por cada US que o
-     lote fecha;
+   - com o quadro em issues (spec 040), as linhas `Closes`/`Refs` saem do
+     `lancar.py fecha` (spec 047), nunca à mão: uma issue de spec com US por
+     fazer leva `Refs`, não `Closes`. O JSON monta-se com
+     `gh api --paginate --slurp 'repos/<dono>/<repo>/issues/<N>/sub_issues?per_page=100' | jq add`
+     de cada issue do lote (uma lista só, mesmo com mais de 100) e as US que
+     cada sessão disse no resumo que fez. `sub_issues` é obrigatória: `[]`
+     num bug ou pendente sem sub-issues:
+
+     ```
+     echo '{"155": {"sub_issues": [...], "feitas": [160, 161]}, "12": {"sub_issues": []}}' \
+       | python3 ../../lancar.py fecha --dados -
+     ```
+
+     Cada linha da saída vai na descrição tal como sai;
    - a linha «Merge:» do `/metodo:pr`.
 
    A descrição acaba como a de qualquer PR (rodapé de atribuição). Depois de
@@ -716,6 +854,10 @@ do contentor na nuvem, que é o da sessão ou se acrescenta com `add_repo`):
    vez**, com o passo dele (Settings → General → Pull Requests → Allow
    auto-merge, no repo), e segue-se com «merge: teu» **nesse repo** (a linha da
    PR diz «Merge: teu — falta ligar Allow auto-merge no repo»).
+   Sempre `merge_method=merge`, nunca squash nem rebase: o squash da #176 fundiu sem disparar a CI nem o Pendentes (a guarda `guarda-merge-commit.py` nega).
+   Depois do merge do lote, confere-se que a CI da `main` e os Pendentes
+   correram (`../../efeitos.py verificar <dono>/<repo> <N> --disparar`, e
+   `--issue` se faltar: o passo 3 do «Merge automático» do `/metodo:pr`).
 7. **O que ele vê, uma coisa por lote.** Com a CI verde: «Lote A pronto, CI
    verde: #N — funde», ou, com o merge automático ligado, «Lote A pronto, CI
    verde: #N — merge automático ligado». É a linha do lote em «À tua espera»
@@ -728,11 +870,17 @@ lote, juntas depois numa só, a #526. Se já houver PRs abertas do mesmo
 lançamento e ele quiser uma só (ou o lançador o propuser), faz-se um lote à
 posteriori, com o mesmo invariante do push:
 
-1. branch de integração a partir da `origin/main` (`lote/<data>-<letra>`) e
-   `git merge` de cada branch das PRs, uma de cada vez;
+1. branch de integração (a branch de desenvolvimento fixa da sessão, se as
+   instruções dela dizem em que branch trabalhar, recomeçada a partir da
+   `origin/main` se já tem um lote fundido, com `git push --force-with-lease`
+   (só leva história já fundida), e nunca se ainda tem uma PR de lote aberta;
+   senão `lote/<data>-<letra>`, a partir da `origin/main`) e `git merge` de cada branch das PRs, uma de cada
+   vez;
 2. **conflitos** resolvidos e descritos numa secção «Juntado à mão» da PR
    (o ficheiro, as duas leituras e a que ficou);
-3. **migrações com o mesmo número**: renumeram-se, e o que lhes aponta;
+3. **migrações com o mesmo número**: renumeram-se, e o que lhes aponta; o
+   mesmo para as **specs** (a segunda, ou a do lote se a `main` ganhou o
+   número: o ficheiro, o título, as ligações e o corpo da issue);
 4. **versão subida uma vez** (cada PR trouxe a sua: fica-se com a da `main` e
    sobe-se uma vez, como no passo 3 de cima);
 5. **verificação completa** do conjunto (o invariante) e um só push;
@@ -742,6 +890,8 @@ posteriori, com o mesmo invariante do push:
 7. **depois do merge** do lote, fecha as PRs originais, cada uma com um
    comentário a apontar para o lote («Incluída no lote #526»). Antes do merge
    não se fecha nenhuma.
+   Confere também os efeitos do merge do lote (`../../efeitos.py`, como no
+   passo 6 acima).
 
 ### A CI é a confirmação; se mesmo assim vier vermelha, corrige a sessão dona
 
@@ -812,5 +962,5 @@ Os quatro casos, com o que a linha diz e o que acontece:
 O lançador decide o caso pelo texto do item e pelo que corre (os lotes, as
 branches e PRs das sessões: `list_sessions`, as PRs abertas); **na dúvida
 pergunta-se**, como nas perguntas de ordem do passo 3, e nunca se assume em
-silêncio. Os números de spec e de migração dos itens novos reservam-se como no
+silêncio. As migrações dos itens novos reservam-se como no
 passo 4, e os de nuvem não contam para o teto.

@@ -32,11 +32,16 @@ maneira como a sessão começava e depois das respostas às perguntas.
   grava às vezes o texto escrito antes de uma ferramenta como bloco `thinking`
   de assinatura «narration»); nunca pensamento verdadeiro nem resultados de
   ferramentas. Se falta alguma coisa, recusa dizendo o que falta (que pergunta,
-  que opção). Recusa UMA vez por turno: depois de uma recusa a tentativa seguinte
-  passa sempre, mesmo com o bloco reescrito (visto em sessões reais: o Claude
-  muda perguntas e rótulos entre tentativas, e uma regra «por bloco» recusava
-  2 a 5 vezes) e mesmo que o texto do turno não esteja no transcript quando o hook
-  corre. Um seletor respondido volta a armar a guarda. Sub-agentes passam.
+  que opção). Depois de uma recusa no turno a verificação passa a ser tolerante,
+  pela estrutura e só sobre o texto visível escrito depois da última recusa: sem
+  texto nenhum (o texto às vezes não está no transcript quando o hook corre)
+  passa; com texto que tenha, em início de linha, um marcador por pergunta (1.,
+  2.…) e um por opção (1a, 1b…) do bloco que vai abrir, passa, sem comparar o
+  texto (o Claude muda perguntas e rótulos entre tentativas, e uma regra «por
+  bloco» recusava 2 a 5 vezes); com texto sem marcadores (um resumo em prosa)
+  recusa outra vez, a dizer que um resumo não chega. No máximo duas recusas por
+  turno: à terceira tentativa passa sempre, para nunca entrar em ciclo. Um
+  seletor respondido volta a armar a guarda. Sub-agentes passam.
 
 Cada evento tem a sua função, escolhida em main() (EVENTOS). Uma guarda nova
 (spec 031) é uma função e uma linha nessa tabela, mais a entrada no
@@ -88,13 +93,6 @@ POR_FASE_SEGUIDO = {
                    "e a PR abre-se no fim; perguntas a meio continuam a ir a ele"),
 }
 RESPOSTAS_SEGUIDO = "Método — respostas recebidas, modo seguido: " + SEGUIDO_A_SEGUIR + "."
-# «Modo: seguido» no início de uma linha (com «- », «* » ou negrito antes), o valor na mesma linha e
-# sem «ou»/«/» a seguir (a pergunta «Modo: ciclo ou seguido?» não é uma resposta).
-MODO_NO_TEXTO = re.compile(
-    r"^[ \t]*(?:[-*][ \t]+)?(?:\*+)?modo(?:\*+)?[ \t]*:[ \t]*(?:\*+)?[ \t]*(seguido|ciclo)(?!\w)(?![ \t]*(?:/|ou\b))",
-    re.IGNORECASE | re.MULTILINE)
-MODO_NO_ROTULO = re.compile(r"\[(seguido|ciclo)\]", re.IGNORECASE)  # o rótulo da opção do seletor (skill ideia)
-MODO_DA_SESSAO = re.compile(r"--sessao\s+modo=(seguido|ciclo)(?!\w)")  # o que `escolhas.py guardar … --so-sessao` imprime
 NO_CHAT = ("Método — esta mensagem responde no chat às perguntas do seletor que ficou fechado: "
            "«1a, 2c» são as opções do seletor; o texto livre vale como «Other».")
 RESPOSTAS = ("Método — respostas recebidas: a seguir, mais perguntas ou a spec em docs/features/ "
@@ -131,49 +129,11 @@ def modo_pelo_escolhas(cwd):
 
 
 def modo_da_sessao(entrada):
-    """042 US3.7: «seguido» ou «ciclo». Pela ordem do transcript, a última palavra manda: uma linha
-    «Modo: …» (mensagens dele e texto visível do Claude), a resposta do AskUserQuestion com o rótulo
-    «[seguido]»/«[ciclo]» e o `--sessao modo=…` que o `escolhas.py guardar … --so-sessao` imprime
-    (tool_result de um Bash); a mensagem que chega é a mais recente. Sem nada, `escolhas.py valor
-    modo` (variável METODO_MODO, docs/escolhas.md do repo, global); sem valor ou com erro, «ciclo»."""
-    ultimo = None
-    transcript = entrada.get("transcript_path") or ""
-    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-        seletores, bashes = set(), set()
-        try:
-            with open(transcript, encoding="utf-8", errors="replace") as f:
-                for linha in f:
-                    try:
-                        d = json.loads(linha)
-                    except ValueError:
-                        continue
-                    if ES.mensagem_humana(d):
-                        texto = ES.texto_humano(d)
-                    elif d.get("type") == "assistant":
-                        seletores |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
-                        bashes |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "Bash"}
-                        texto = "\n".join(b.get("text") or "" for b in ES.blocos(d, "text"))
-                    elif d.get("type") == "user":
-                        for b in ES.blocos(d, "tool_result"):
-                            if b.get("is_error"):
-                                continue
-                            res = texto_resultado(b)
-                            if b.get("tool_use_id") in seletores:
-                                for m in MODO_NO_ROTULO.finditer(res):
-                                    ultimo = m.group(1).lower()
-                            elif b.get("tool_use_id") in bashes:
-                                for m in MODO_DA_SESSAO.finditer(res):
-                                    ultimo = m.group(1)
-                        continue
-                    else:
-                        continue
-                    for m in MODO_NO_TEXTO.finditer(texto):
-                        ultimo = m.group(1).lower()
-        except OSError:
-            pass
-    for m in MODO_NO_TEXTO.finditer(entrada.get("prompt") or ""):
-        ultimo = m.group(1).lower()
-    return ultimo or modo_pelo_escolhas(entrada.get("cwd") or os.getcwd())
+    """042 US3.7: «seguido» ou «ciclo». As regras de leitura do transcript (a última palavra manda)
+    vivem no estado-da-sessao.py (051); sem nada, `escolhas.py valor modo` (variável METODO_MODO,
+    docs/escolhas.md do repo, global); sem valor ou com erro, «ciclo»."""
+    return (ES.modo_no_transcript(entrada.get("transcript_path") or "", entrada.get("prompt") or "")
+            or modo_pelo_escolhas(entrada.get("cwd") or os.getcwd()))
 
 
 def prs_guardadas(sess):
@@ -253,7 +213,7 @@ def respostas_no_chat(transcript):
             perguntas |= novas
             espera = espera or bool(novas)
             # respondido no seletor, ou recusado por este hook (ele nunca viu o seletor): já não espera
-            if any(b.get("tool_use_id") in perguntas and (not b.get("is_error") or PERGUNTAS_NO_CHAT in texto_resultado(b))
+            if any(b.get("tool_use_id") in perguntas and (not b.get("is_error") or PERGUNTAS_NO_CHAT in ES.texto_resultado(b))
                    for b in ES.blocos(d, "tool_result")):
                 espera = False
     return houve, ultima, espera
@@ -349,13 +309,6 @@ def assinatura(entrada_da_ferramenta):
     return json.dumps(entrada_da_ferramenta, sort_keys=True, ensure_ascii=False, default=str)
 
 
-def texto_resultado(bloco):
-    c = bloco.get("content")
-    if isinstance(c, list):
-        return " ".join(b.get("text") or "" for b in c if isinstance(b, dict))
-    return c if isinstance(c, str) else ""
-
-
 def e_narracao(bloco):
     """A plataforma grava às vezes o texto que o Claude escreve a meio do turno (antes de uma
     ferramenta) como um bloco `thinking` cuja assinatura é do tipo «narration»: é texto visível no
@@ -373,13 +326,15 @@ def texto_visivel(d):
 
 
 def o_turno_ate_aqui(transcript):
-    """(texto escrito no chat, recusas por gastar), desde a última mensagem dele. O texto é o
+    """(texto escrito no chat, recusas por gastar, texto escrito depois da última recusa), desde a
+    última mensagem dele. O texto é o
     visível: os blocos `text` das mensagens do assistente e as narrações, nunca o pensamento
     nem resultados de ferramentas. «Recusas por gastar»: quantos AskUserQuestion deste turno
     voltaram com erro (a recusa deste hook, seja qual for o formato do resultado, ou o seletor
     fechado) sem que um seletor tenha sido respondido depois — seja ou não o mesmo bloco, porque
-    o Claude reescreve o bloco entre tentativas."""
-    partes, perguntas, recusas = [], set(), 0
+    o Claude reescreve o bloco entre tentativas. O terceiro valor é o texto visível escrito depois
+    do último AskUserQuestion recusado."""
+    partes, perguntas, recusas, depois = [], set(), 0, []
     with open(transcript, encoding="utf-8") as f:  # um transcript ilegível rebenta aqui e deixa passar
         for linha in f:
             try:
@@ -387,15 +342,36 @@ def o_turno_ate_aqui(transcript):
             except ValueError:
                 continue
             if ES.mensagem_humana(d):
-                partes, perguntas, recusas = [], set(), 0
+                partes, perguntas, recusas, depois = [], set(), 0, []
                 continue
             if d.get("type") == "assistant":
                 partes += texto_visivel(d)
+                depois += texto_visivel(d)
             perguntas |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
             for b in ES.blocos(d, "tool_result"):
                 if b.get("tool_use_id") in perguntas:
                     recusas = recusas + 1 if b.get("is_error") else 0
-    return "\n".join(partes), recusas
+                    if b.get("is_error"):
+                        depois = []
+    return "\n".join(partes), recusas, "\n".join(depois)
+
+
+def sem_marcadores(entrada_da_ferramenta, escrito):
+    """Verificação tolerante (depois de uma recusa): os marcadores que faltam em início de linha
+    (`1.` por pergunta, `1a` por opção), sem comparar texto; None se a entrada é estranha."""
+    perguntas = entrada_da_ferramenta.get("questions") if isinstance(entrada_da_ferramenta, dict) else None
+    if not isinstance(perguntas, list) or not perguntas:
+        return None
+    faltas = []
+    for n, p in enumerate(perguntas, 1):
+        if not isinstance(p, dict) or not isinstance(p.get("options"), list):
+            return None
+        if not re.search(rf"^[\s*_-]*{n}\s*[.)](?!\d)", escrito, re.M):
+            faltas.append(f"{n}.")
+        for letra, _ in zip("abcdefghijklmnopqrstuvwxyz", p["options"]):
+            if not re.search(rf"^[\s*_-]*{n}{letra}(?!\w)", escrito, re.M):
+                faltas.append(f"{n}{letra}")
+    return faltas
 
 
 def falta_no_chat(entrada_da_ferramenta, escrito):
@@ -431,14 +407,24 @@ def perguntas_no_chat(entrada):
     if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
         return
     try:
-        escrito, recusas = o_turno_ate_aqui(transcript)
+        escrito, recusas, depois = o_turno_ate_aqui(transcript)
     except (OSError, UnicodeDecodeError):
         return
-    # Recusa uma vez: depois de uma recusa neste turno a tentativa seguinte passa sempre, mesmo que o
-    # Claude tenha reescrito o bloco (as perguntas e os rótulos mudam entre tentativas: visto em
-    # sessões reais, 2 a 5 recusas seguidas) ou que o texto não esteja no transcript quando o hook
-    # corre. Um seletor respondido depois volta a armar a guarda para o bloco seguinte.
+    # Depois de uma recusa neste turno a verificação é tolerante, só pela estrutura e só sobre o texto
+    # escrito depois dela: o Claude reescreve perguntas e rótulos entre tentativas (visto em sessões
+    # reais, 2 a 5 recusas seguidas) e o texto às vezes não está no transcript quando o hook corre,
+    # por isso sem texto passa e com marcadores passa; um resumo em prosa é recusado outra vez. À
+    # terceira tentativa passa sempre. Um seletor respondido volta a armar a guarda.
+    if recusas >= 2:
+        return
     if recusas:
+        if not depois.strip():
+            return
+        faltas = sem_marcadores(entrada.get("tool_input"), depois)
+        if faltas:
+            negar(f"{PERGUNTAS_NO_CHAT} Um resumo não chega: escreve no texto visível cada pergunta numa "
+                  f"linha com o número (1., 2.) e cada opção na sua linha com o marcador 1a, 1b…; "
+                  f"faltam {', '.join(faltas)}. A próxima tentativa passa.")
         return
     faltas = falta_no_chat(entrada.get("tool_input"), escrito)
     if faltas:

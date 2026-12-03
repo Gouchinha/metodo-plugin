@@ -1,6 +1,6 @@
 ---
 name: em-curso
-description: Regras do quadro de pendentes que atravessa sessões — issues com label de vez, ou o docs/EM-CURSO.md num repo ainda não migrado. Usar ao abrir ou fechar uma sessão de trabalho, ao acabar algo que lá esteja, e quando surgir uma decisão pendente dele, trabalho adiado ou trabalho a meio — que só entram no quadro com o sim dele, no fim do fecho.
+description: Regras do quadro de pendentes que atravessa sessões — issues com label de vez, ou o docs/EM-CURSO.md num repo ainda não migrado. Usar ao abrir ou fechar uma sessão de trabalho, ao acabar algo que lá esteja, e quando surgir uma decisão pendente dele, trabalho adiado ou trabalho a meio — que nas issues nascem sozinhos (uma issue por passo) e nos ficheiros só entram com o sim dele, no fim do fecho.
 ---
 
 # O quadro de pendentes
@@ -10,11 +10,16 @@ description: Regras do quadro de pendentes que atravessa sessões — issues com
 Num repo **sem** `docs/EM-CURSO.md` nem `docs/ideias.md` nem `docs/ideias.md` (guia `issues.md` do plugin) o quadro são
 as issues abertas. As regras são as de sempre, noutro suporte:
 
-- **Só entra com o sim dele, no fim** do `/metodo:fecho`: a pergunta cria uma
-  issue por item marcado, com a label de vez, e nada sem resposta.
+- **Nasce sozinho, sem pergunta** (spec 045): o que sobra entra logo que a
+  sessão sabe que não o vai resolver, e o mais tardar na entrega (fecho, PR
+  aberta, resumo ao lançador). Que label e que formato (uma issue por passo):
+  guia `issues.md`, «Quando nasce um pendente». Antes de criar, procura-se uma
+  issue aberta que já cubra o mesmo.
 - **De quem é a vez** é a label: `vez:tua` (decisão ou ação dele),
-  `vez:minha` (espera por uma sessão), `vez:terreno` (por confirmar no
-  terreno), `vez:app` (à espera da app). Passar a vez é trocar a label.
+  `vez:minha` (espera por uma sessão), `vez:servidor` (passo de consola no
+  servidor), `vez:terreno` (por confirmar no terreno), `vez:app` (à espera da
+  app). Passar a vez é trocar a label; um comentário dele passa-a ao Claude
+  (workflow `pendentes`), e fechar dá por feito.
 - **O que fica feito, sai**: a PR que o conclui leva `Closes #N` e a issue
   fecha no merge. Feito em parte: a issue fica, com o corpo reescrito para
   dizer só o que falta. Não se apagam issues.
@@ -23,8 +28,8 @@ as issues abertas. As regras são as de sempre, noutro suporte:
 - **Specs por implementar** = issues `spec` abertas; as US que faltam são as
   sub-issues `us` abertas. A PR de cada US leva `Closes #<sub-issue>` e a da
   última leva também `Closes #<spec>`.
-- **Os «Depois do merge, testar»** ficam na descrição da PR; só passam a issue
-  `vez:terreno` com o sim dele no fecho.
+- **Os «Depois do merge, testar»** ficam na descrição da PR; no merge, o
+  workflow `pendentes` cria uma issue `vez:terreno` por ponto.
 - **Reservas**: `em-curso` marca o que uma sessão lançada tem em mãos
   (`/metodo:lancador`).
 
@@ -84,7 +89,7 @@ que faltam e o total:
 | Bugs corrigidos                    | o commit `fix:` que os corrigiu                  |
 | Lições de como trabalhar           | `AGENTS.md` do repo (ou `CLAUDE.md`), ou guarda (`/metodo:licao`) |
 
-## O que entra: só com o sim dele, no fecho
+## O que entra: só com o sim dele, no fecho (regime dos ficheiros)
 
 Decisão dele, 2026-11-15 (spec 021). Durante a sessão, **nada novo entra no
 quadro**. O que sobra fica na conversa (e, se for um teste, na descrição da
@@ -118,8 +123,8 @@ Continua sem pergunta, porque não é sobra:
 ## Como escrever
 
 Uma feature citada pelo número leva também o nome e a sessão que a tem
-(`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
-do hook de arranque, spec 016.
+(`015 — versão do plugin no arranque (SKILL 2)`): regra «Números no chat»
+do hook de arranque, specs 016 e 052.
 
 - Agrupado por **de quem é a vez** — decisão dele, ação fora do Claude Code,
   configuração de produção, specs por implementar, por confirmar no terreno

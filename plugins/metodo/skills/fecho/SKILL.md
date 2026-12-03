@@ -179,7 +179,10 @@ issues. Nada de commit `docs:` para o arrumar:
   (`list_issues` com `labels: ["em-curso"]`, cruzado com `list_branches` e as
   PRs abertas) vão para o relatório, e propõe-se tirar-lhes a label; só se tira
   com o sim dele;
-- a pergunta do fim cria **uma issue por item marcado**, com a label de vez;
+- **o que sobra desta sessão nasce sozinho**, sem a pergunta do fim (spec
+  045): uma issue por passo, com a label de vez, pelo guia `issues.md`
+  («Quando nasce um pendente»), depois de procurar se já há uma aberta que o
+  cubra. Os testes no terreno não: nascem no merge, pelo workflow `pendentes`;
 - os anexos órfãos: `ideias.py orfaos --corpos` com os corpos de todas as issues abertas (ver `/metodo:ideia`); o
   `ideias.py validar` não se corre.
 
@@ -221,8 +224,8 @@ Depois de arrumar, separar o quadro para o relatório (specs 018 e 022):
      estão no quadro, com as US que faltam.
 
   Cada item leva a sessão que o tem, com o nome e o estado
-  (`SKILL 2 🔵 PR aberto`), ligada como manda a regra «Features no chat» do
-  hook de arranque (spec 016): `list_sessions` com `mine: true` e, em cada
+  (`SKILL 2 🔵 PR aberto`), ligada como manda a regra «Números no chat» do
+  hook de arranque (specs 016 e 052): `list_sessions` com `mine: true` e, em cada
   sessão viva, a branch (`get_session`, `current_branches`) contra a branch
   da PR ou o número da spec nos commits, ou a tag `lancado-por` com o item no
   prompt. Sem ligação certa, `(sem sessão)`; sem dar para saber (ferramenta
@@ -241,7 +244,8 @@ Depois de arrumar, separar o quadro para o relatório (specs 018 e 022):
   terreno») e ideias por trabalhar (`docs/ideias.md` ou equivalente). Não
   apagar ideias por iniciativa própria — descartar é decisão dele.
 
-**O que sobra desta sessão** — a lista para a pergunta do fim: os testes no
+**O que sobra desta sessão** — nas issues, o que nasceu sozinho (secção 3)
+e vai na linha final; nos ficheiros, a lista para a pergunta do fim: os testes no
 terreno (os «Depois do merge, testar» das PRs desta sessão), as decisões dele
 por tomar, e o trabalho do Claude planeado ou a meio. Só o que ainda **não**
 está no quadro; cada item com detalhe suficiente para se retomar sem esta
@@ -334,8 +338,8 @@ worktree nem trabalho próprio, por isso costuma ser só esta secção.
 ## 4. Apresentar
 
 Uma feature citada pelo número leva também o nome e a sessão que a tem
-(`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
-do hook de arranque, spec 016.
+(`015 — versão do plugin no arranque (SKILL 2)`): regra «Números no chat»
+do hook de arranque, specs 016 e 052.
 
 A resposta a ele tem esta forma, e nesta ordem:
 
@@ -357,10 +361,12 @@ A resposta a ele tem esta forma, e nesta ordem:
 6. **O que espera por mim** — só o desta sessão: os pendentes dela que **já
    estão** no quadro (os reescritos) e as specs que ela escreveu e ficaram
    por implementar, com as US que faltam. O que sobra e ainda não está no
-   quadro só aparece na pergunta do fim, para não se mostrar duas vezes.
+   quadro só aparece na pergunta do fim (ficheiros) ou na linha final
+   (issues), para não se mostrar duas vezes.
 7. **O que falta de outras sessões** (spec 022) — o resto do quadro e as PRs
    de outras sessões, por tipo e com a sessão de cada item, como no passo 3:
-   PRs abertas → É a tua vez → É a minha vez → Specs por implementar. Uma
+   PRs abertas → É a tua vez → É a minha vez → No servidor (`vez:servidor`,
+   spec 045) → Specs por implementar. Uma
    sub-categoria sem nada não aparece. O que é desta sessão nunca aparece
    aqui, e o que é de outras nunca aparece nas «espera por».
 8. **O resto**, numa linha:
@@ -371,7 +377,8 @@ A resposta a ele tem esta forma, e nesta ordem:
    custou bem mais do que a típica — e aí numa frase sobre porquê, tirada do
    que se fez, sem sermão.
 
-10. **A pergunta do EM-CURSO** — a última coisa da resposta (abaixo).
+10. **A pergunta do EM-CURSO** — só no regime dos ficheiros; a última coisa da
+    resposta (abaixo). Nas issues não há pergunta: o que sobrou já nasceu.
 11. **A linha final** — só depois de o que ele respondeu estar na `main`
     (push direto, ou o merge do plano B; spec 027): uma linha,
     `Entrou no quadro: <itens, curtos> — pode arquivar.` Sem nenhum item
@@ -385,10 +392,10 @@ Uma secção sem nada não aparece: nem o título, nem «Nada pendente».
 
 ### O que entra no EM-CURSO
 
-No regime das issues, «entra no quadro» é «cria-se uma issue com a label de
-vez» (`vez:tua`, `vez:minha`, `vez:terreno`, `vez:app`), com o corpo a ligar ao
-contexto; as regras abaixo (só com o sim dele, sem resposta não entra nada)
-valem igual.
+**No regime das issues não há pergunta** (spec 045): o que sobra já nasceu
+sozinho (secção 3), e a linha final diz o que entrou, com o número de cada
+issue: `Entrou no quadro: #170 decidir X, #171 pull no servidor — pode
+arquivar.` O resto desta secção é do regime dos ficheiros.
 
 Decisão dele, 2026-11-15 (spec 021). Se sobrou alguma coisa desta sessão (passo
 3), a resposta acaba a perguntar o que entra no quadro, com `AskUserQuestion`:
@@ -425,7 +432,10 @@ regra dos nomes (ÁS, MONEY 2…), com ou sem estado (💡 triagem, 🐞 bug,
 🔨 US, 🔨 US<n>/<m>, 🔍 revisão, 🔴 CI vermelho, 🔵 PR aberto, 📄 PR docs,
 🧪 testar, ✅ merged, ✅ docs merged, 🏁 arquivar, e os de antes: 🔴 CI docs,
 📝 docs feitos, 🚀 deploy, ⚫ fechado), muda-o com `set_session_title` para
-`<nome> 🏁 arquivar`. Se não pode, o título não muda. Um nome dado à mão não
+`<nome> 🏁 arquivar`. Se o título acaba em `⏩` ou `⏸` (o modo de uma sessão
+lançada para uma ideia, depois do estado ou sozinho a seguir ao nome), o
+símbolo conta como parte do título da regra e mantém-se: `<nome> 🏁 arquivar ⏩`.
+Se não pode, o título não muda. Um nome dado à mão não
 se mexe. Não se menciona na resposta.
 
 O `🏁 arquivar` é a **última** mudança de título da resposta. Se o hook do

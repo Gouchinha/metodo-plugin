@@ -38,10 +38,20 @@ existe. Por isso, ao abrir (ou retomar, ou /clear):
   CLAUDE.md de cada repo.
 
 - A cópia do plugin da nuvem (/opt/claude-kit, ou METODO_PLUGIN_CLONE), se for um
-  clone git: `git pull --ff-only` em silêncio, com timeout curto, para as skills
-  e os scripts novos chegarem às sessões entre duas imagens do ambiente. Se a
-  versão do plugin.json mudou com o pull, diz-se; os hooks novos (hooks.json)
-  só entram numa sessão nova. Se a pasta veio por tarball (sem .git), não faz nada.
+  clone git: `git pull --ff-only` em silêncio, com timeout curto. Mas o plugin que a
+  sessão corre não é o clone: o setup da nuvem instala-o com `claude plugin install`,
+  que o COPIA para ~/.claude/plugins/cache/..., e essa cópia é o CLAUDE_PLUGIN_ROOT.
+  Por isso, depois do pull, se a raiz é uma cópia instalada e a versão do clone é
+  maior, copia-se o plugin do clone por cima dela (sem apagar nada) e diz-se a versão
+  nova; isto cobre também o clone já à frente da cópia. Se a raiz é o próprio clone,
+  diz-se quando o pull mudou a versão. Raiz sincronizada da conta, versões iguais ou
+  clone sem .git (tarball): nada. Os hooks novos (hooks.json) só entram numa sessão nova.
+
+- O origin/HEAD (issue #159), em silêncio: o `/security-review` do Claude Code e
+  outras ferramentas fazem `git log … origin/HEAD…`, e o clone raso da nuvem não
+  traz `refs/remotes/origin/HEAD`. Depois de um fetch bem-sucedido, se falta, o
+  hook refá-lo (`git remote set-head origin --auto`, ou, se o remoto não o diz, a
+  apontar para a origin/main). Não acrescenta nada ao resumo.
 
 O resumo vai ao Claude em additionalContext. Falhar nunca trava o arranque.
 
@@ -51,6 +61,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -85,6 +96,22 @@ def antepassado(cwd, a, b):
 def principal(cwd):
     ok, ref = git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     return ref.split("/", 1)[1] if ok and "/" in ref else "main"
+
+
+def garantir_origin_head(cwd):
+    """Garante o refs/remotes/origin/HEAD, que o clone raso da nuvem não traz e
+    de que o `/security-review` e outros precisam. Tenta `set-head --auto` e, se o
+    remoto não o responde, aponta-o para a origin/main. Em silêncio, e nunca
+    rebenta: falhar aqui não trava o arranque."""
+    try:
+        if git(cwd, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD")[0]:
+            return
+        git(cwd, "remote", "set-head", "origin", "--auto", timeout=15)
+        if (not git(cwd, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD")[0]
+                and git(cwd, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")[0]):
+            git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    except (subprocess.SubprocessError, OSError):
+        pass
 
 
 def worktrees(cwd):
@@ -155,6 +182,8 @@ def _atualizar(cwd, worktree=False):
         ok = False
     if not ok:
         return SEM_FETCH
+    if not worktree:
+        garantir_origin_head(cwd)
 
     branch = git(cwd, "branch", "--show-current")[1]
     if not branch:
@@ -311,7 +340,7 @@ def texto_versao(versao):
 
 def linhas_da_versao(cwd):
     """A versão do plugin que corre e os avisos de desatualização (spec 015)."""
-    raiz = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    raiz = raiz_do_plugin()
     corre = versao_de(ler_json(os.path.join(raiz, ".claude-plugin", "plugin.json")))
     if not corre:
         return []
@@ -346,33 +375,74 @@ def linhas_da_versao(cwd):
     return linhas
 
 
+def raiz_do_plugin():
+    """A pasta do plugin que corre: CLAUDE_PLUGIN_ROOT, ou o pai da pasta deste hook."""
+    return os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def e_copia_instalada(raiz):
+    """A CLI instala o plugin copiando-o para ~/.claude/plugins/cache/...: componentes `plugins`, `cache` seguidos."""
+    partes = os.path.realpath(raiz).split(os.sep)
+    return any(a == "plugins" and b == "cache" for a, b in zip(partes, partes[1:]))
+
+
 def atualizar_clone_da_nuvem():
-    """Puxa a cópia do plugin da nuvem e diz a versão nova, se o pull a mudou. Em silêncio: sem clone
-    git (tarball, ou nem existe), sem rede ou com o pull recusado, devolve None e não escreve nada."""
+    """Puxa o clone do plugin da nuvem e põe na sessão a versão nova, se a há. Em silêncio sempre que
+    não há nada a dizer: sem clone git (tarball, ou nem existe), sem versão legível, versões iguais.
+
+    Na nuvem o setup instala o plugin com `claude plugin install`, que COPIA o clone para
+    ~/.claude/plugins/cache/...; é essa cópia o CLAUDE_PLUGIN_ROOT da sessão, por isso o pull do clone
+    sozinho não muda nada do que a sessão usa. Depois do pull (tenha mudado algo ou não; um pull falhado
+    não impede o resto), compara a versão do clone com a da raiz que corre:
+    - raiz dentro do clone: anuncia só se o pull mudou a versão;
+    - raiz que é uma cópia instalada e versão do clone maior: copia o plugin do clone por cima da raiz
+      (sem apagar o que lá está) e anuncia — cobre também o clone já à frente da cópia (pull anterior
+      no mesmo contentor). Cópia que falha (OSError): silêncio;
+    - qualquer outro caso (raiz sincronizada da conta, versões iguais, clone mais velho): nada."""
     clone = os.environ.get("METODO_PLUGIN_CLONE") or CLONE_DA_NUVEM
     if not os.path.exists(os.path.join(clone, ".git")):
         return None
-    ficheiro = os.path.join(clone, "plugins", "metodo", ".claude-plugin", "plugin.json")
+    pasta_do_clone = os.path.join(clone, "plugins", "metodo")
+    ficheiro = os.path.join(pasta_do_clone, ".claude-plugin", "plugin.json")
     antes = versao_de(ler_json(ficheiro))
     try:
-        ok, _ = git(clone, "pull", "--ff-only", "-q", timeout=8)
+        git(clone, "pull", "--ff-only", "-q", timeout=8)
     except (OSError, subprocess.SubprocessError):
-        return None
+        pass
     depois = versao_de(ler_json(ficheiro))
-    if not ok or not depois or depois == antes:
+    if not depois:
+        return None
+    raiz = os.path.realpath(raiz_do_plugin())
+    if raiz == os.path.realpath(pasta_do_clone) or raiz.startswith(os.path.realpath(pasta_do_clone) + os.sep):
+        if depois == antes:
+            return None
+    elif e_copia_instalada(raiz):
+        corre = versao_de(ler_json(os.path.join(raiz, ".claude-plugin", "plugin.json")))
+        if not corre or depois <= corre:
+            return None
+        try:
+            shutil.copytree(pasta_do_clone, raiz, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        except OSError:
+            return None
+    else:
         return None
     return (f"Plugin metodo atualizado para {texto_versao(depois)} nesta sessão: as skills e os scripts já são "
             "os novos; os hooks novos só entram numa sessão nova.")
 
 
-REGRA_DAS_FEATURES = (
-    "Features no chat (spec 016): ao mencionar uma feature pelo número, diga também o nome e a sessão "
-    "que a tem: `015 — versão do plugin no arranque (SKILL 2)`, só na primeira menção da resposta; "
-    "na raiz ~/repos leva também o repo. Nome = título da spec em docs/features/. Sessão: uma chamada a "
-    "list_sessions (mine: true) por resposta que mencione features; liga cada sessão viva à feature pela "
-    "branch (get_session, current_branches) com o número da spec nos commits ou numa PR aberta, ou pela "
-    "tag lancado-por com a feature no prompt. Sem emoji de estado. Casos: (esta sessão), (sem sessão), "
-    "duas sessões (SKILL 2, SKILL 3), e (sessão por apurar) se não deu para saber (ferramenta sem acesso ou com erro) — nunca um palpite."
+REGRA_DOS_NUMEROS = (
+    "Números no chat (specs 016 e 052): ao mencionar uma issue (#N), uma PR, uma US ou uma spec pelo número, "
+    "diga também o nome e a sessão que a tem: `#200 — perguntas antes do seletor (SKILL 2)`, "
+    "`PR #176 — lote A (sem sessão)`, `015 — versão do plugin no arranque (esta sessão)`, "
+    "`US2 — aviso no fim da resposta` (uma US vai sem sessão: é a da spec). Só na primeira menção da resposta, "
+    "as seguintes podem ser só o número; com muitos números numa resposta, prefira o nome. Vale também no "
+    "texto das perguntas do seletor; na raiz ~/repos leva também o repo. Nome: spec = título em docs/features/; "
+    "issue ou PR = o título, encurtado em linguagem de negócio; US = o título dela na spec. Sessão: uma chamada "
+    "a list_sessions (mine: true) por resposta que mencione números; liga cada sessão viva pela branch "
+    "(get_session, current_branches) com o número da spec nos commits ou a PR dessa branch, pela tag "
+    "lancado-por com o item no prompt, ou pelo comentário de reserva da issue (label em-curso). Sem emoji de "
+    "estado. Casos: (esta sessão), (sem sessão), duas sessões (SKILL 2, SKILL 3), e (sessão por apurar) se não "
+    "deu para saber (ferramenta sem acesso ou com erro) — nunca um palpite."
 )
 
 
@@ -441,7 +511,7 @@ def main():
     if ok and (ronda := linhas_da_ronda(topo)):
         partes.append("Ronda noturna: diz estas linhas ao utilizador, na primeira resposta da sessão.\n"
                       + "\n".join(ronda))
-    partes.append(REGRA_DAS_FEATURES)
+    partes.append(REGRA_DOS_NUMEROS)
     if guia := guia_de_escrita():
         partes.append(guia)
     if linhas:

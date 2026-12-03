@@ -1,5 +1,5 @@
 {
-	"description": "Antes de tudo, pull ao abrir a sessão; o nome da sessão pela regra dos nomes; um aviso quando a sessão fica cara; o /security-review não fecha o turno; a fase do método a cada mensagem; uma guarda contra código sem método, outra contra código escrito fora do Sonnet, outra contra push de código por verificar e outra contra as ferramentas do MCP do GitHub que apagam o repo ou escrevem ficheiros por fora do git, e a folga do servidor quando se lança uma sessão; o trabalho em curso e o estado das PRs no nome da sessão; nos managers, o preview da PR a arrancar quando ela abre e a cada push; as linhas novas do docs/ideias.md no formato que o ideiasextension lê; e a verificação (lint, tipos e testes) antes de parar.",
+	"description": "Antes de tudo, pull ao abrir a sessão; o nome da sessão pela regra dos nomes; um aviso quando a sessão fica cara; o /security-review não fecha o turno; a fase do método a cada mensagem; um aviso quando a última resposta citou números (#N, USn, spec NNN) sem nome; uma guarda contra código sem método, outra contra código escrito fora do Sonnet, outra contra push de código por verificar e outra contra as ferramentas do MCP do GitHub que apagam o repo ou escrevem ficheiros por fora do git, a folga do servidor quando se lança uma sessão, outra contra o merge automático por squash ou rebase (só merge commit), e outra que só deixa o lançador lançar depois do «sim» dele à lista; o trabalho em curso e o estado das PRs no nome da sessão; nos managers, o preview da PR a arrancar quando ela abre e a cada push; as linhas novas do docs/ideias.md no formato que o ideiasextension lê; e a verificação (lint, tipos e testes) antes de parar.",
 	"hooks": {
 		"SessionStart": [
 			{
@@ -61,6 +61,11 @@
 						"type": "command",
 						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" seguir-o-metodo.py",
 						"timeout": 30
+					},
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" numeros-com-nome.py",
+						"timeout": 10
 					}
 				]
 			}
@@ -115,6 +120,11 @@
 						"type": "command",
 						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" aviso-ao-lancar.py",
 						"timeout": 10
+					},
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" guarda-sim-a-lista.py",
+						"timeout": 10
 					}
 				]
 			},
@@ -124,6 +134,16 @@
 					{
 						"type": "command",
 						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" guarda-mcp-github.py",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "Bash|mcp__.*__(enable_pr_auto_merge|merge_pull_request)$",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/correr.py\" guarda-merge-commit.py",
 						"timeout": 10
 					}
 				]

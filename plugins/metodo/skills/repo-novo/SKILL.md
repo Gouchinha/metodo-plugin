@@ -71,7 +71,9 @@ Nos dois sítios:
    e dois jobs: `verificar` e `tag` (só em push para a `main`, depois do
    `verificar`: lê a versão do `package.json` e, se a tag `X.Y.Z` ainda não
    existir, põe-na no commit que a trouxe; é o modelo 1a, a versão sobe dentro
-   da PR e o merge é o lançamento). Cada linha da saída diz `criado`,
+   da PR e o merge é o lançamento). Escreve ao lado o workflow `pendentes`
+   (spec 045, gerado pelo `pendentes.py workflow`): comentar numa issue dele passa a
+   vez ao Claude, e o merge de uma PR cria os testes no terreno. Cada linha da saída diz `criado`,
    `atualizado` ou `já existe, saltado`. Num
    **web ou serviço** (US4), acrescentar `--servico --porta <produção>` e, conforme
    as respostas, `--testes`, `--postgres` e `--redis`: escreve também o

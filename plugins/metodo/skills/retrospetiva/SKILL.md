@@ -96,8 +96,8 @@ decide é ele.
 ## 4. Mostrar e propor
 
 Uma feature citada pelo número leva também o nome e a sessão que a tem
-(`015 — versão do plugin no arranque (SKILL 2)`): regra «Features no chat»
-do hook de arranque, spec 016.
+(`015 — versão do plugin no arranque (SKILL 2)`): regra «Números no chat»
+do hook de arranque, specs 016 e 052.
 
 Curto, para ler no telemóvel:
 

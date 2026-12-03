@@ -279,7 +279,7 @@ class NomeDaSessao(unittest.TestCase):
         self.assertNotIn("sessionTitle", saida)  # o número só se vê nos títulos das sessões vivas
         pedido = saida["additionalContext"]
         for parte in ('"MONEY"', '"MONEY 2"', "list_sessions", "mine: true", "set_session_title",
-                      "get_session", "Nome da sessão: «…»", "--nome", "estado-da-sessao.py", "primeiro emoji"):
+                      "get_session", "Nome da sessão: «…»", "--nome", "estado-da-sessao.py", "primeiro emoji ou símbolo", "⏩", "⏸"):
             self.assertIn(parte, pedido)
         self.assertFalse(os.path.exists(self.estado))
 

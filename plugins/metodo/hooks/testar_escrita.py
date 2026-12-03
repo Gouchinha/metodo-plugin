@@ -102,7 +102,7 @@ class GuiaNoArranque(unittest.TestCase):
         raiz = os.path.join(self.tmp, "sem-guia")
         os.makedirs(raiz)
         texto = self.correr(raiz)
-        self.assertIn("Features no chat", texto)
+        self.assertIn("Números no chat", texto)
         self.assertNotIn("Abre com a resposta", texto)
 
 

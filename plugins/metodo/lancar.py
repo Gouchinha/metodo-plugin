@@ -1,27 +1,58 @@
 #!/usr/bin/env python3
-"""Monta o prompt de uma sessão lançada pelo `/metodo:lancador`.
+"""Monta o prompt de uma sessão lançada pelo `/metodo:lancador` e as linhas `Closes`/`Refs` da PR do lote.
 
     lancar.py prompt --tipo ideia|spec|bug|pendente --repo <dono/repo>
                      --item "<texto do item>" [--issue N] --nome "<nome da sessão>"
                      --modo seguido|ciclo --merge dele|automatico --ronda nao|sim
                      --ambiente nuvem|servidor
-                     [--lote A --lancador <session_id>] [--paralelas "<itens>"]
-                     [--spec <caminho> --us "US1–US3"] [--numero-spec N] [--migracao N]
+                     [--lote A --lancador <session_id> [--branch-lote <branch>]] [--paralelas "<itens>"]
+                     [--spec <caminho> --us "US1–US3"] [--migracao N]
                      [--conflito "<ponto em comum e o que fazer>" ...] [--preview]
                      [--espera-entrou "a 030 entrou na main com a PR #120"]
+                     [--branch <prefixo>/<tipo>/<resumo>]
+
+    lancar.py fecha --dados <ficheiro.json|->
+
+    lancar.py estimativa --tipo pendente|ideia|bug|spec [--us <n>]
+                         [--modo ciclo|seguido] --modelo opus|sonnet|haiku
 
 Imprime o prompt completo. O lançador decide o quê e por que ordem; o que é
 mecânico (a abertura pela citação e pelo nome, a linha das escolhas, a reserva,
 a verificação, a entrega ao lote, o que a sessão nunca faz) sai daqui, sempre
 igual. Não cria sessões: isso continua a ser a ferramenta `create_session`.
 
+`fecha` (spec 047) imprime as linhas `Closes`/`Refs` da PR de um lote, uma por linha. O
+JSON é {"<issue>": {"sub_issues": <a saída de gh api repos/<dono>/<repo>/issues/<N>/sub_issues>,
+"feitas": [<sub-issues que o lote faz>]}}; `sub_issues` é obrigatória (`[]` num bug ou pendente
+sem sub-issues), `feitas` é opcional. Para ter a lista toda, mesmo com mais de 100:
+`gh api --paginate --slurp 'repos/<dono>/<repo>/issues/<N>/sub_issues?per_page=100' | jq add`. Por issue: `Closes #<us>` por cada sub-issue feita; depois
+`Closes #<issue>` se nenhuma sub-issue aberta fica por fazer (também sem sub-issues), senão
+`Refs #<issue> — fica aberta: #a, #b por fazer`. Sub-issue fechada não conta; uma «feita» que não
+é sub-issue da issue é recusada.
+
+`estimativa` imprime numa linha a escala grosseira de um item da lista
+(`custo médio · tempo curto`, sem números; spec 050): o tamanho de base sai do
+tipo (pendente e ideia em ciclo, pequeno; bug e ideia em seguido, médio; spec
+pelas US que faltam: 1–2 pequeno, 3–4 médio, 5 ou mais grande); o tempo é o
+tamanho, o custo é o tamanho com um degrau acima em Opus. Aceita nomes
+completos de modelo (`claude-opus-5-5`). Falha se a spec não traz `--us` (>= 1). `--us` só conta na spec e `--modo` só
+na ideia (nos outros tipos são ignorados). A ideia sem `--modo` (a lista sai antes de ele o escolher) imprime
+o intervalo entre ciclo e seguido: `custo baixo a médio · tempo curto a médio`
+(com opus, `custo médio a alto`). O modelo reconhece-se pelo token inteiro:
+`opus`, `sonnet`, `haiku` ou `claude-<modelo>[-...]`.
+
 Falha (código 2, mensagem em português no stderr) quando falta a linha das
 escolhas, quando `--lote` vem sem `--lancador` (ou ao contrário), quando uma
-spec não diz o caminho e as US, ou quando o nome não cumpre a spec 041.
+spec não diz o caminho e as US, quando o nome não cumpre a spec 041, quando
+`--branch` não tem a forma `<prefixo>/<tipo>/<resumo>` (a do `branch.py nome`, spec 049), ou (no
+`fecha`) com JSON inválido ou uma «feita» que não é sub-issue.
 
 Só biblioteca padrão. Testes: scripts/testar_lancar.py.
 """
 import argparse
+import importlib.util
+import os
+import json
 import re
 import sys
 import unicodedata
@@ -35,6 +66,18 @@ AMBIENTES = ("nuvem", "servidor")
 
 class Erro(Exception):
     """Uma recusa com mensagem para quem chamou (código de saída 2)."""
+
+
+def validar_branch(nome):
+    """Valida com o `branch.py` (na mesma pasta); a recusa dele passa a ser a nossa."""
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "branch.py")
+    spec = importlib.util.spec_from_file_location("metodo_branch", caminho)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    try:
+        modulo.validar_branch(nome)
+    except modulo.Erro as e:
+        raise Erro(f"--branch: {e}")
 
 
 def validar_nome(nome):
@@ -71,12 +114,22 @@ def validar(a):
     if not a.item or not a.item.strip():
         raise Erro("falta --item: o texto do item, tal como está escrito (a sessão abre por ele, em citação)")
     validar_nome(a.nome)
+    if a.numero_spec is not None:
+        raise Erro(
+            "--numero-spec já não existe: o lançador deixou de reservar números de spec (spec 047). "
+            "A sessão escolhe o número quando escreve a spec, e o lançador renumera as colisões ao juntar. "
+            "As migrações continuam reservadas (--migracao)."
+        )
     if a.lote and not a.lancador:
         raise Erro("--lote sem --lancador: a sessão de um lote manda o resumo ao lançador, por isso precisa do id dele")
     if a.lancador and not a.lote:
         raise Erro("--lancador sem --lote: o id do lançador só serve a uma sessão de lote")
+    if a.branch_lote and not a.lote:
+        raise Erro("--branch-lote sem --lote: a branch onde o lançador junta só serve a uma sessão de lote")
     if a.tipo == "spec" and not (a.spec and a.us):
         raise Erro("uma spec por implementar leva --spec <caminho> e --us «US1–US3» (as que faltam)")
+    if a.branch is not None:
+        validar_branch(a.branch)
     return MERGES[a.merge], RONDAS[a.ronda]
 
 
@@ -106,9 +159,6 @@ Foi ele que o escolheu, uma vez, no lançador. **Não perguntes o modo, o merge 
 
 def por_onde_comecar(a):
     if a.tipo == "ideia":
-        extra = ""
-        if a.numero_spec:
-            extra = f" O número da spec é o **{a.numero_spec}**, reservado para ti: não escolhas outro."
         if a.modo == "seguido":
             corpo = (
                 "Começa por `/metodo:ideia`. O modo é `seguido`: depois da spec, vais ao código e à PR nesta sessão "
@@ -123,7 +173,12 @@ def por_onde_comecar(a):
                 "conversa. Não ofereças o seguido nem perguntes o merge."
             )
         corpo += f" A ronda está decidida (`{RONDAS[a.ronda]}`): escreve `**Ronda:** {RONDAS[a.ronda]}.` na spec sem perguntar."
-        return corpo + extra
+        corpo += (
+            " O número da spec escolhes tu, só quando a escreveres (spec 047): o próximo livre acima do maior em "
+            "`origin/main` e nas branches remotas (`git ls-tree --name-only origin/<branch> docs/features/`); se "
+            "ninguém escrever spec, não se gasta número. Num lote, se colidir com outra sessão, o lançador renumera ao juntar."
+        )
+        return corpo
     if a.tipo == "spec":
         return (
             f"Começa por `/metodo:us`. É uma spec por implementar: `{a.spec}`, as US que faltam são **{a.us}**. "
@@ -160,20 +215,37 @@ def onde_trabalha(a):
         partes.append(f"Ponto em comum: {c}.")
     if a.migracao:
         partes.append(f"Se criares uma migração, o número é o **{a.migracao}**, reservado para ti.")
+    if a.branch:
+        partes.append(
+            f"A tua branch é `{a.branch}` (spec 049). Se o HEAD está solto, `git checkout -b {a.branch}`; se estás noutra "
+            f"branch que ainda não empurraste, guarda o nome dela (`git config branch.{a.branch}.metodo-original <nome>`) e "
+            f"`git branch -m {a.branch}`. Se o primeiro push for recusado por causa do nome, volta ao nome original "
+            f"(`git branch -m $(git config --get branch.{a.branch}.metodo-original)`), empurra e diz porquê no resumo (ou na PR)."
+        )
     return " ".join(partes)
 
 
 def reserva(a):
     if a.issue:
-        entrega = (
-            "a PR do lote (aberta pelo lançador) leva o `Closes #%d`" % a.issue
-            if a.lote
-            else "a PR que o conclui leva `Closes #%d` (a da última US leva também o da spec)" % a.issue
-        )
+        if a.lote:
+            entrega = (
+                f"A PR do lote (aberta pelo lançador) leva `Closes #{a.issue}` só se o lote fizer tudo o que a issue pede, "
+                f"e `Refs #{a.issue}` se ficarem US por fazer (spec 047); no resumo ao lançador dizes que US (sub-issues) "
+                "ficaram feitas. Com `Closes` a issue fecha ao fundir, o que tira a reserva; com `Refs` fica aberta, e a "
+                "`em-curso` tira-a o lançador ou a sessão."
+            )
+        else:
+            entrega = (
+                "A PR que o conclui leva `Closes #%d` (a da última US leva também o da spec), e fecha a issue ao fundir, "
+                "o que tira a reserva." % a.issue
+            )
         return (
             f"O item é a issue **#{a.issue}**. O lançador já lhe pôs a label `em-curso` (a reserva); se ela não estiver, "
-            f"põe-na tu. Se abandonares o item, tira-a. {entrega[0].upper() + entrega[1:]}, e fecha a issue ao fundir, "
-            "o que tira a reserva. Não há `docs/EM-CURSO.md` nem `docs/ideias.md` para arrumar."
+            f"põe-na tu. Se abandonares o item, tira-a. {entrega} "
+            "Não há `docs/EM-CURSO.md` nem `docs/ideias.md` para arrumar. "
+            "Lê o corpo e os comentários da issue: as respostas dele vêm nos comentários (spec 045). "
+            "Se é um passo `vez:servidor` e pede uma decisão dele, passa a issue a `vez:tua` com a pergunta, "
+            "em vez de decidir."
         )
     return (
         "Este repo ainda está no regime dos ficheiros: quando o item ficar feito ou com spec, tira só a tua linha do "
@@ -182,6 +254,75 @@ def reserva(a):
         "a entrega por pronta faz rebase na `origin/main` e, num conflito nesses ficheiros, fica com as linhas que as "
         "outras já tiraram."
     )
+
+
+def _numero(v, onde):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise Erro(f"{onde}: esperava um número inteiro, veio {v!r}")
+    return v
+
+
+def linhas_fecha(dados):
+    """As linhas `Closes`/`Refs` da PR de um lote (spec 047), a partir das sub-issues.
+
+    `dados`: {"<issue>": {"sub_issues": [{"number", "state"}...], "feitas": [<n>...]}}.
+    Por issue (ordem numérica): `Closes #<us>` por cada sub-issue aberta que o lote faz; depois
+    `Closes #<issue>` se nenhuma sub-issue aberta fica por fazer, senão `Refs #<issue> — fica
+    aberta: …`. Uma sub-issue fechada não conta. Levanta Erro com estrutura errada ou com uma
+    «feita» que não é sub-issue da issue.
+    """
+    if not isinstance(dados, dict):
+        raise Erro("os dados têm de ser um objeto JSON {\"<issue>\": {\"sub_issues\": [...], \"feitas\": [...]}}")
+    por_numero = {}
+    for chave, valor in dados.items():
+        if not isinstance(chave, str) or not re.fullmatch(r"[0-9]+", chave):
+            raise Erro(f"a chave «{chave}» não é um número de issue")
+        if not isinstance(valor, dict):
+            raise Erro(f"issue #{chave}: esperava um objeto com `sub_issues` e `feitas`")
+        por_numero[int(chave)] = valor
+    linhas = []
+    for issue in sorted(por_numero):
+        valor = por_numero[issue]
+        if "sub_issues" not in valor:
+            raise Erro(
+                f"issue #{issue}: falta `sub_issues` (para um bug ou pendente sem sub-issues, passa-se []); "
+                "sem isso não sei se a issue tem US por fazer e não a fecho"
+            )
+        subs = valor["sub_issues"]
+        feitas_brutas = valor.get("feitas") or []
+        if not isinstance(subs, list) or not isinstance(feitas_brutas, list):
+            raise Erro(f"issue #{issue}: `sub_issues` e `feitas` têm de ser listas")
+        estado = {}
+        for i, sub in enumerate(subs):
+            if not isinstance(sub, dict):
+                raise Erro(f"issue #{issue}: a sub-issue {i + 1} não é um objeto")
+            numero = _numero(sub.get("number"), f"issue #{issue}, sub-issue {i + 1}, `number`")
+            st = sub.get("state")
+            if not isinstance(st, str) or st.lower() not in ("open", "closed"):
+                raise Erro(f"issue #{issue}, sub-issue #{numero}: `state` tem de ser open ou closed, veio {st!r}")
+            estado[numero] = st.lower()
+        feitas = {_numero(n, f"issue #{issue}, `feitas`") for n in feitas_brutas}
+        for n in sorted(feitas - set(estado)):
+            raise Erro(f"issue #{issue}: #{n} está em `feitas` mas não é sub-issue dela; não fecho outra coisa por engano")
+        abertas = {n for n, st in estado.items() if st == "open"}
+        linhas += [f"Closes #{n}" for n in sorted(feitas & abertas)]
+        por_fazer = sorted(abertas - feitas)
+        if por_fazer:
+            linhas.append(f"Refs #{issue} — fica aberta: {', '.join(f'#{n}' for n in por_fazer)} por fazer")
+        else:
+            linhas.append(f"Closes #{issue}")
+    return list(dict.fromkeys(linhas))
+
+
+def ler_dados(caminho):
+    try:
+        texto = sys.stdin.read() if caminho == "-" else open(caminho, encoding="utf-8").read()
+    except OSError as e:
+        raise Erro(f"não consegui ler {caminho}: {e.strerror or e}")
+    try:
+        return json.loads(texto)
+    except json.JSONDecodeError as e:
+        raise Erro(f"JSON inválido em {'stdin' if caminho == '-' else caminho}: {e}")
 
 
 def verificacao(a):
@@ -206,6 +347,10 @@ def verificacao(a):
 
 def entrega(a, merge):
     if a.lote:
+        onde = (
+            f" O lançador junta o lote na branch `{a.branch_lote}`: tu não trabalhas nem fazes push nela, a tua branch é outra."
+            if a.branch_lote else ""
+        )
         return (
             f"Fazes parte do **lote {a.lote}** (uma só PR e uma só CI para várias features do mesmo repo), e o lançador é a "
             f"sessão `{a.lancador}`. **Não abres PR.** Trabalhas numa branch tua a partir da `origin/main` e **não tocas na "
@@ -216,7 +361,7 @@ def entrega(a, merge):
             "porquê), os achados e o destino de cada um, «Depois do merge, testar» (e «Antes do merge, testar» num repo "
             "com previews) e, se as houver, as «Decisões provisórias, a rever por ti». Depois **ficas à espera**: o "
             "lançador pode devolver-te uma falha da CI do lote para corrigires, e não te arquivas antes de a PR do lote "
-            "estar na `main`. Uma spec só de docs também entra no lote: o mesmo push e o mesmo resumo."
+            "estar na `main`. Uma spec só de docs também entra no lote: o mesmo push e o mesmo resumo." + onde
         )
     base = (
         "Esta entrega é só tua (não há lote): abres tu a PR no fim, sem ninguém to pedir, com o `/metodo:pr` inteiro. "
@@ -270,6 +415,44 @@ def montar(a):
     return "\n\n".join(blocos) + "\n"
 
 
+ESCALA_TEMPO = ("curto", "médio", "longo")
+ESCALA_CUSTO = ("baixo", "médio", "alto")
+
+
+def modelo_de(nome):
+    achado = re.fullmatch(r"(opus|sonnet|haiku)|claude-(opus|sonnet|haiku)(?:-.*)?", (nome or "").lower())
+    if achado:
+        return achado.group(1) or achado.group(2)
+    raise Erro(f"--modelo «{nome}» não vale. Opções: opus | sonnet | haiku")
+
+
+def estimativa(a):
+    if a.tipo == "spec":
+        if a.us is None or a.us < 1:
+            raise Erro("a spec precisa de --us <n> com n >= 1: as US por fazer decidem o tamanho")
+        grau = 0 if a.us <= 2 else 1 if a.us <= 4 else 2
+    elif a.tipo == "ideia":
+        if a.modo is None:
+            return intervalo(0, 1, modelo_de(a.modelo) == "opus")
+        grau = 0 if a.modo == "ciclo" else 1
+    elif a.tipo == "bug":
+        grau = 1
+    else:
+        grau = 0
+    custo = min(grau + (1 if modelo_de(a.modelo) == "opus" else 0), 2)
+    return f"custo {ESCALA_CUSTO[custo]} · tempo {ESCALA_TEMPO[grau]}\n"
+
+
+def intervalo(de, ate, opus):
+    """A ideia sem modo escolhido: do ciclo ao seguido."""
+    sobe = 1 if opus else 0
+    c0, c1 = min(de + sobe, 2), min(ate + sobe, 2)
+    return (
+        f"custo {ESCALA_CUSTO[c0]} a {ESCALA_CUSTO[c1]} · "
+        f"tempo {ESCALA_TEMPO[de]} a {ESCALA_TEMPO[ate]}\n"
+    )
+
+
 def parser():
     p = argparse.ArgumentParser(prog="lancar.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -285,6 +468,7 @@ def parser():
     s.add_argument("--ambiente")
     s.add_argument("--lote")
     s.add_argument("--lancador")
+    s.add_argument("--branch-lote", dest="branch_lote")
     s.add_argument("--paralelas")
     s.add_argument("--spec")
     s.add_argument("--us")
@@ -293,13 +477,26 @@ def parser():
     s.add_argument("--conflito", action="append")
     s.add_argument("--preview", action="store_true")
     s.add_argument("--espera-entrou", dest="espera_entrou")
+    s.add_argument("--branch")
+    f = sub.add_parser("fecha", help="as linhas Closes/Refs da PR de um lote (spec 047)")
+    f.add_argument("--dados", required=True, help="ficheiro JSON (ou - para stdin)")
+    e = sub.add_parser("estimativa")
+    e.add_argument("--tipo", choices=TIPOS, required=True)
+    e.add_argument("--us", type=int)
+    e.add_argument("--modo", choices=MODOS)
+    e.add_argument("--modelo", required=True)
     return p
 
 
 def main(argv):
     a = parser().parse_args(argv)
     try:
-        sys.stdout.write(montar(a))
+        if a.cmd == "fecha":
+            sys.stdout.write("".join(l + "\n" for l in linhas_fecha(ler_dados(a.dados))))
+        elif a.cmd == "estimativa":
+            sys.stdout.write(estimativa(a))
+        else:
+            sys.stdout.write(montar(a))
     except Erro as e:
         print(f"lancar.py: {e}", file=sys.stderr)
         return 2

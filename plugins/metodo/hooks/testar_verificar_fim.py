@@ -67,7 +67,9 @@ class RepoDeBrincar(unittest.TestCase):
 
     def correr(self, sessao=None, entrada=None, cwd=None, args=(), path=None, extra_env=None, hook=HOOK):
         # HOME vazio: sem nvm, e nada da máquina de quem corre os testes.
-        env = dict(os.environ, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo)
+        # METODO_FILA_DIR na pasta do teste: nunca a fila (os locks em /tmp) da máquina (#181).
+        env = dict(os.environ, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo,
+                   METODO_FILA_DIR=self.tmp)
         env.update(extra_env or {})
         if path:
             env["PATH"] = path + os.pathsep + env["PATH"]
@@ -93,6 +95,14 @@ class VerificarFim(RepoDeBrincar):
         r = self.correr()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(self.verificacao_correu())
+
+    def test_por_omissao_a_fila_e_a_da_pasta_do_teste_e_nao_a_da_maquina(self):
+        self.escrever("plugins/metodo/hooks/gastos.py", "x = 2\n")
+        r = self.correr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.verificacao_correu())
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "metodo-verificar-1.lock")),
+                        "a verificação devia passar pela fila da pasta do teste, não pela de /tmp")
 
     def segurar_vaga(self, pasta, n=1):
         """Um processo que tem a vaga <n> da fila até lhe fecharem o stdin."""
