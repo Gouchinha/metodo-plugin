@@ -809,6 +809,99 @@ class ModoDaSessao(Base):
         self.assertIsNone(self.correr(entrada))
 
 
+class PerguntaSolta(Base):
+    """056 US1 e US2: uma pergunta em texto livre no fim da resposta, sem seletor, bloqueia o fim do turno."""
+
+    def parar(self, *partes, entrypoint="remote", extra=None, transcript=True, primeira=None):
+        entrada = {"hook_event_name": "Stop", "session_id": "s1", "cwd": self.repo,
+                   "stop_hook_active": False, **(extra or {})}
+        if transcript:
+            entrada["transcript_path"] = self.transcript(humano(primeira or "faz isto"), *partes)
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": self.config, "PATH": "/usr/bin:/bin",
+               "CLAUDE_CODE_ENTRYPOINT": entrypoint}
+        r = subprocess.run([sys.executable, self.hook], input=json.dumps(entrada), env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        if not r.stdout.strip():
+            return None
+        saida = json.loads(r.stdout)
+        self.assertEqual(saida.get("decision"), "block", saida)
+        self.razao = saida["reason"]
+        return "bloqueia"
+
+    # US1
+    def test_pergunta_final_bloqueia(self):
+        self.assertEqual(self.parar(chamada("Bash", {"command": "ls"}),
+                                    escrito("Spec escrita.\n\n**Espera por ti**\n- Implemento já?")), "bloqueia")
+        self.assertIn("1a", self.razao)
+        self.assertIn("AskUserQuestion", self.razao)
+
+    def test_negrito_e_aspas_depois_do_ponto_de_interrogacao_contam(self):
+        self.assertEqual(self.parar(escrito("Feito.\n\n**Abro a PR?**")), "bloqueia")
+        self.assertEqual(self.parar(escrito("Feito.\n\nQueres «a» ou «b?»")), "bloqueia")
+
+    def test_interrogacao_a_meio_nao_bloqueia(self):
+        self.assertIsNone(self.parar(escrito("Porquê? Porque o hook falhava.\n\nFeito, CI verde.")))
+
+    def test_codigo_citacao_e_codigo_em_linha_nao_contam(self):
+        self.assertIsNone(self.parar(escrito("Exemplo:\n```\nqueres?\n```")))
+        self.assertIsNone(self.parar(escrito("Ele escreveu:\n> faz isto?")))
+        self.assertIsNone(self.parar(escrito("A regex é `\\w+?`")))
+
+    def test_so_conta_o_texto_depois_da_ultima_ferramenta(self):
+        self.assertIsNone(self.parar(escrito("Corro os testes?"), chamada("Bash", {"command": "ls"}),
+                                     escrito("Testes verdes.")))
+
+    def test_turno_com_seletor_nao_bloqueia(self):
+        self.assertIsNone(self.parar(escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, "1a"),
+                                     escrito("Mais alguma coisa antes da spec?")))
+        self.assertIsNone(self.parar(chamada("AskUserQuestion", PERGUNTAS, "fechado", erro=True),
+                                     escrito("Respondes aqui?")))
+
+    def test_a_terceira_paragem_passa(self):
+        partes = [escrito("Implemento já?")]
+        self.assertEqual(self.parar(*partes), "bloqueia")
+        self.assertEqual(self.parar(*partes), "bloqueia")
+        self.assertIsNone(self.parar(*partes))
+
+    def test_mensagem_nova_dele_volta_a_contar(self):
+        self.parar(escrito("Implemento já?"))
+        self.parar(escrito("Implemento já?"))
+        self.assertIsNone(self.parar(escrito("Implemento já?")))
+        self.assertEqual(self.parar(escrito("Implemento já?"), humano("não, espera"),
+                                    escrito("Abro a PR?")), "bloqueia")
+
+    def test_feedback_do_stop_nao_e_mensagem_dele(self):
+        feedback = {"type": "user", "message": {"role": "user", "content": "Stop hook feedback:\nas perguntas…"}}
+        self.assertEqual(self.parar(escrito("Implemento já?")), "bloqueia")
+        self.assertEqual(self.parar(escrito("Implemento já?"), feedback, escrito("Implemento já?")), "bloqueia")
+        self.assertIsNone(self.parar(escrito("Implemento já?"), feedback, escrito("Implemento já?"),
+                                     feedback, escrito("Implemento já?")))
+
+    def test_transcript_ilegivel_ou_ausente_passa(self):
+        self.assertIsNone(self.parar(transcript=False))
+        caminho = os.path.join(self.tmp, "s1.jsonl")
+        with open(caminho, "wb") as f:
+            f.write(b"\xff\xfe lixo\n")
+        entrada = {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": caminho}
+        self.assertIsNone(self.correr(entrada))
+
+    # US2
+    def test_sub_agente_passa(self):
+        self.assertIsNone(self.parar(escrito("Implemento já?"), extra={"agent_id": "a1"}))
+
+    def test_sdk_passa(self):
+        self.assertIsNone(self.parar(escrito("Implemento já?"), entrypoint="sdk-cli"))
+
+    def test_ronda_passa(self):
+        self.assertIsNone(self.parar(escrito("Implemento já?"),
+                                     primeira="É de noite, ninguém está a ver. Trabalhas no repo Gouchinha/x"))
+
+    def test_mensagem_a_outra_sessao_nao_conta(self):
+        self.assertIsNone(self.parar(escrito("Resumo enviado."), chamada(
+            "mcp__claude-code-remote__send_message", {"session_id": "s2", "message": "Queres que corrija?"})))
+
+
 class LigadoNoHooksJson(unittest.TestCase):
     """O que liga o script às sessões: sem isto, nenhum teste acima dava pela falta."""
 
@@ -816,6 +909,9 @@ class LigadoNoHooksJson(unittest.TestCase):
         with open(os.path.join(AQUI, "hooks.json")) as f:
             grupos = json.load(f)["hooks"][evento]
         return [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in grupos]
+
+    def test_056_no_stop(self):
+        self.assertTrue(any(any("seguir-o-metodo.py" in c for c in cs) for _, cs in self.entradas("Stop")))
 
     def test_us2_a_cada_mensagem(self):
         self.assertTrue(any(any("seguir-o-metodo.py" in c for c in cs)

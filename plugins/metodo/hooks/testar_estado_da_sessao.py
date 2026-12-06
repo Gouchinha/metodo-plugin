@@ -606,6 +606,73 @@ class Hook(Base):
         linhas = [humano(), *skill("metodo:us"), humano("mais"), *pr_criada(7)]
         self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔵 PR aberto")
 
+    # --- #247: o código começa sem Skill us (sub-agente Sonnet ou commit com Changelog) ---
+
+    def test_ideia_e_agent_sonnet_poe_us(self):
+        linhas = [humano(), *skill("metodo:ideia"), *chamada("Agent", {"model": "sonnet", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_ideia_e_agent_com_id_de_modelo_sonnet_poe_us(self):
+        linhas = [humano(), *skill("metodo:ideia"), *chamada("Agent", {"model": "claude-sonnet-5-5"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_ideia_e_commit_com_changelog_poe_us(self):
+        linhas = [humano(), *skill("metodo:ideia"),
+                  *bash('git commit -m "feat: x\n\nChangelog: y"', "[b 1] feat: x")]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_ideia_e_commit_com_varios_m_e_changelog_poe_us(self):
+        linhas = [humano(), *skill("metodo:ideia"),
+                  *bash('git commit -m "feat: x" -m "Changelog: y"', "[b 1] feat: x")]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_ideia_e_commit_com_n_literal_e_changelog_poe_us(self):
+        linhas = [humano(), *skill("metodo:ideia"),
+                  *bash(r'git commit -m "feat: x\n\nChangelog: y"', "[b 1] feat: x")]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_depurar_e_agent_sonnet_poe_us(self):
+        linhas = [humano(), *skill("metodo:depurar"), *chamada("Agent", {"model": "sonnet", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+
+    def test_ideia_e_agent_explore_continua_triagem(self):
+        linhas = [humano(), *skill("metodo:ideia"), *chamada("Agent", {"subagent_type": "Explore", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 💡 triagem")
+
+    def test_ideia_e_grep_changelog_continua_triagem(self):
+        linhas = [humano(), *skill("metodo:ideia"), *bash("grep -n Changelog x", "1:Changelog")]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 💡 triagem")
+
+    def test_revisao_e_agent_sonnet_continua_revisao(self):
+        linhas = [humano(), *skill("metodo:pr"), *chamada("Agent", {"model": "sonnet", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔍 revisão")
+
+    def test_us_com_numero_e_agent_sonnet_continua_com_o_numero(self):
+        linhas = [humano(), *skill("metodo:us"), *bash("python3 h/estado-da-sessao.py --us 2/3", "ok"),
+                  *chamada("Agent", {"model": "sonnet", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US2/3")
+
+    def test_percurso_inteiro_ideia_agent_pr(self):
+        linhas = [humano(), *skill("metodo:ideia"), *chamada("Agent", {"model": "sonnet", "prompt": "x"})]
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔨 US")
+        linhas += skill("metodo:pr")
+        self.assertEqual(self.mensagem(linhas)["sessionTitle"], "MONEY 2 🔍 revisão")
+
+    def test_logo_a_seguir_a_agent_sonnet_na_triagem(self):
+        saida = self.depois_de(None, "ok", linhas=[humano(), *skill("metodo:ideia")], tool_name="Agent",
+                               tool_input={"model": "sonnet", "prompt": "x"})
+        self.assertIn("🔨 US", saida["additionalContext"])
+
+    def test_logo_a_seguir_a_commit_com_changelog_na_triagem(self):
+        saida = self.depois_de('git commit -m "fix: x\n\nChangelog: y"', "ok",
+                               linhas=[humano(), *skill("metodo:ideia")])
+        self.assertIn("🔨 US", saida["additionalContext"])
+
+    def test_logo_a_seguir_a_agent_sem_sonnet_nao_diz_nada(self):
+        saida = self.depois_de(None, "ok", linhas=[humano(), *skill("metodo:ideia")], tool_name="Agent",
+                               tool_input={"subagent_type": "Explore", "prompt": "x"})
+        self.assertEqual(saida, {})
+
     # --- PostToolUse imediato (fase) ---
 
     def test_logo_a_seguir_a_skill_ideia(self):
@@ -845,7 +912,7 @@ class Hook(Base):
         self.assertTrue(post)
         self.assertFalse(any("AskUserQuestion" in m for m in post))
         # 020: o Write/Edit numa spec já não muda nada; Skill, Bash e o MCP de PRs sim
-        self.assertEqual(set(post[0]), {"Bash", "Skill", "mcp__.*pull_request"})
+        self.assertEqual(set(post[0]), {"Bash", "Skill", "Agent", "mcp__.*pull_request", "mcp__.*send_message"})
 
     # --- --us na linha de comando ---
 

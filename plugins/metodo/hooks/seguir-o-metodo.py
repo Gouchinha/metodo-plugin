@@ -43,6 +43,18 @@ maneira como a sessão começava e depois das respostas às perguntas.
   turno: à terceira tentativa passa sempre, para nunca entrar em ciclo. Um
   seletor respondido volta a armar a guarda. Sub-agentes passam.
 
+- Stop (spec 056): uma pergunta em texto livre no fim da resposta, sem seletor, é
+  recusada (`decision: block`). Olha para o texto visível escrito depois da última
+  ferramenta do turno (ou o `last_assistant_message` da entrada, se o transcript
+  ainda não o tem): sem blocos de código, citações nem código em linha, se a última
+  linha com texto acaba em «?» (ignorando negrito, aspas e parênteses a seguir) e o
+  turno não abriu nenhum AskUserQuestion, o fim do turno é recusado a dizer que as
+  perguntas vão como na triagem (lista numerada, depois o seletor). No máximo duas
+  recusas por turno (contador em metodo-estado/pergunta-solta-<sessão>.json, por
+  mensagem dele; o «Stop hook feedback» não conta como mensagem dele). Sem ninguém a
+  ler passa: sub-agentes, `claude -p`/SDK (CLAUDE_CODE_ENTRYPOINT sdk*) e a ronda
+  noturna. Mensagens a outras sessões são ferramentas e não contam. Falhar deixa parar.
+
 Cada evento tem a sua função, escolhida em main() (EVENTOS). Uma guarda nova
 (spec 031) é uma função e uma linha nessa tabela, mais a entrada no
 hooks.json. A da spec 026 (só o Sonnet escreve código) vive à parte, em
@@ -472,11 +484,95 @@ def depois_das_respostas(entrada):
     if estado_atual(entrada) == "💡 triagem":
         contexto("PostToolUse", RESPOSTAS_SEGUIDO if modo_da_sessao(entrada) == "seguido" else RESPOSTAS)
 
+RAZAO_PERGUNTA_SOLTA = ("Acabaste a resposta com uma pergunta em texto livre. As perguntas a ele vão como na "
+                        "triagem (spec 025 e 056): primeiro a lista numerada no chat (1., 2.; opções 1a, 1b; "
+                        "recomendada marcada; uma linha por opção), depois o seletor AskUserQuestion com as "
+                        "mesmas. Se não era uma pergunta para ele, reescreve a última linha sem «?».")
+RECUSAS_POR_TURNO = 2
+FEEDBACK_DO_STOP = "Stop hook feedback"
+MARCA_DA_RONDA = "É de noite, ninguém está a ver"
+CERCAS = re.compile(r"```.*?(?:```|\Z)", re.S)
+CODIGO_EM_LINHA = re.compile(r"`[^`\n]*`")
+FECHO = " \t*_»\"')]"
+
+
+def a_ultima_linha_e_pergunta(texto):
+    """056: a última linha com texto (sem cercas, citações nem código em linha) acaba em «?»?"""
+    texto = CODIGO_EM_LINHA.sub("", CERCAS.sub("", texto))
+    linhas = [l for l in texto.splitlines() if l.strip() and not l.lstrip().startswith(">")]
+    return bool(linhas) and linhas[-1].rstrip(FECHO).endswith("?")
+
+
+def o_turno_para_parar(transcript):
+    """(texto final, houve AskUserQuestion, nº de mensagens dele, primeira mensagem dele). O texto
+    final é o visível depois da última ferramenta do turno; o «Stop hook feedback» não é mensagem dele
+    (não reinicia o turno) mas limpa o texto final."""
+    final, seletor, humanas, primeira = [], False, 0, None
+    with open(transcript, encoding="utf-8") as f:
+        for linha in f:
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if ES.mensagem_humana(d):
+                texto = " ".join(ES.texto_humano(d).split())
+                if primeira is None:
+                    primeira = texto
+                if texto.startswith(FEEDBACK_DO_STOP):
+                    final = []
+                else:
+                    final, seletor, humanas = [], False, humanas + 1
+                continue
+            if d.get("type") != "assistant":
+                continue
+            if ES.blocos(d, "tool_use"):
+                seletor = seletor or any(b.get("name") == "AskUserQuestion" for b in ES.blocos(d, "tool_use"))
+                final = []
+                continue
+            final += texto_visivel(d)
+    return "\n".join(final), seletor, humanas, primeira or ""
+
+
+def pergunta_solta(entrada):
+    """056 US1 e US2: no Stop, recusa o fim do turno se a resposta acaba numa pergunta em texto livre."""
+    sess = entrada.get("session_id")
+    if entrada.get("agent_id") or not sess or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+        return
+    transcript = entrada.get("transcript_path") or ""
+    if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
+        return
+    try:
+        final, seletor, turno, primeira = o_turno_para_parar(transcript)
+    except (OSError, UnicodeDecodeError):
+        return
+    if seletor or MARCA_DA_RONDA in primeira:
+        return
+    if not final.strip() and isinstance(entrada.get("last_assistant_message"), str):
+        final = entrada["last_assistant_message"]  # o transcript pode ainda não o ter gravado
+    if not a_ultima_linha_e_pergunta(final):
+        return
+    ficheiro = os.path.join(ES.config_dir(), "metodo-estado", f"pergunta-solta-{sess}.json")
+    recusas = 0
+    try:
+        with open(ficheiro, encoding="utf-8") as f:
+            estado = json.load(f)
+        if isinstance(estado, dict) and estado.get("turno") == turno and isinstance(estado.get("recusas"), int):
+            recusas = estado["recusas"]
+    except (OSError, ValueError):
+        pass
+    if recusas >= RECUSAS_POR_TURNO:
+        return
+    os.makedirs(os.path.dirname(ficheiro), exist_ok=True)
+    with open(ficheiro, "w", encoding="utf-8") as f:
+        json.dump({"turno": turno, "recusas": recusas + 1}, f)
+    print(json.dumps({"decision": "block", "reason": RAZAO_PERGUNTA_SOLTA}, ensure_ascii=False))
+
 
 # (evento, ferramenta) → função; None na ferramenta: o evento não tem ferramenta
 EVENTOS = {("UserPromptSubmit", None): a_cada_mensagem,
            ("PostToolUse", "AskUserQuestion"): depois_das_respostas,
-           ("PreToolUse", "AskUserQuestion"): perguntas_no_chat}
+           ("PreToolUse", "AskUserQuestion"): perguntas_no_chat,
+           ("Stop", None): pergunta_solta}
 EVENTOS.update({("PreToolUse", f): guarda for f in EDICOES})
 
 
@@ -490,7 +586,7 @@ def main():
         return
     ES = estado_da_sessao()
     evento = entrada.get("hook_event_name")
-    funcao = EVENTOS.get((evento, None if evento == "UserPromptSubmit" else entrada.get("tool_name")))
+    funcao = EVENTOS.get((evento, None if evento in ("UserPromptSubmit", "Stop") else entrada.get("tool_name")))
     if funcao:
         funcao(entrada)
 

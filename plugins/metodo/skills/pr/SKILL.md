@@ -358,6 +358,10 @@ não estiver no chat.
 Se ele fechar o seletor e responder no chat, essa resposta vale como a do
 seletor: lê-se «1a, 2c» como as opções e o texto livre como «Other».
 
+Toda a pergunta a ele, em qualquer passo (spec, bug, US, lançador, lote), vai
+assim: lista numerada e seletor. Uma pergunta solta no fim da resposta, sem
+seletor, é recusada por um hook (spec 056).
+
 ## Guardas
 
 Não se contorna um guarda (`--no-verify`, desligar um teste) para destrancar o

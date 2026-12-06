@@ -13,6 +13,8 @@ Depois do nome da regra dos nomes (ÁS, MONEY 2…), o nome mostra:
    📦 entregue     — (053) numa sessão de lote, o `send_message` ao lançador: entregou e espera.
                      A PR do lote (a que contém o commit da sessão) conta como da sessão e o
                      estado dela dá lugar a este.
+   (#247) A partir de 💡 triagem ou 🐞 bug, um sub-agente Sonnet de implementação (Agent com
+   model sonnet) ou um `git commit` com `Changelog:` também põem 🔨 US, mesmo sem a skill /metodo:us.
    Abrir ou fundir uma PR acaba a fase (volta a mostrar-se o estado das PRs);
    /metodo:fecho também a acaba, sem pôr nada em vez dela. 🔍 revisão também
    não conta quando a sessão já não tem nenhuma PR aberta e pelo menos uma
@@ -404,10 +406,32 @@ def fase_por_skill(skill):
     return FASE_SKILL.get(nome_basico_skill(skill), SEM_MUDANCA)
 
 
-def evento_fase(nome, entrada, lancador=None):
+FASES_DE_ANTES_DO_CODIGO = ("💡 triagem", "🐞 bug")
+FASE_CODIGO = "🔨 US"
+GIT_COMMIT = re.compile(r"(?:^|&&|\|\||[;|\n])\s*git\b[^&;|\n]*\bcommit\b")
+LINHA_CHANGELOG = re.compile(r"""(?:^|["']|\\n)\s*Changelog:""", re.MULTILINE)
+
+
+def e_agent_sonnet(nome, entrada):
+    """#247: uma chamada Agent com model sonnet (o sub-agente que implementa, spec 026)."""
+    return nome == "Agent" and "sonnet" in str((entrada or {}).get("model") or "").lower()
+
+
+def e_commit_com_changelog(comando):
+    """#247: um `git commit` com a linha `Changelog:` na mensagem (o commit de cada US ou fix)."""
+    return bool(GIT_COMMIT.search(comando) and LINHA_CHANGELOG.search(comando))
+
+
+def evento_fase(nome, entrada, lancador=None, fase_atual=None):
     """A fase nova por causa de uma chamada a ferramenta, ou SEM_MUDANCA. Com o id do lançador (sessão
-    de lote), um `send_message` para ele é a entrega (053)."""
+    de lote), um `send_message` para ele é a entrega (053). Com a fase atual (#247), a partir de
+    💡 triagem ou 🐞 bug, o sub-agente Sonnet ou um commit com `Changelog:` põem 🔨 US."""
     entrada = entrada or {}
+    if fase_atual in FASES_DE_ANTES_DO_CODIGO:
+        if e_agent_sonnet(nome, entrada):
+            return FASE_CODIGO
+        if nome == "Bash" and e_commit_com_changelog(entrada.get("command") or ""):
+            return FASE_CODIGO
     if lancador and nome.endswith("send_message"):
         return FASE_ENTREGUE if entrada.get("session_id") == lancador else SEM_MUDANCA
     if nome == "Skill":
@@ -450,7 +474,7 @@ def varrer_transcript(caminho, cwd, resolvidos, lancador=None):
                 if b.get("type") == "tool_use":
                     nome_f, entrada_f = b.get("name") or "", b.get("input")
                     chamadas[b.get("id")] = (nome_f, entrada_f)
-                    nova = evento_fase(nome_f, entrada_f, lancador)
+                    nova = evento_fase(nome_f, entrada_f, lancador, fase)
                     if nova is not SEM_MUDANCA:
                         fase = nova
                     entregou = entregou or nova == FASE_ENTREGUE
@@ -872,9 +896,12 @@ def relevante_para_post_tool_use(nome, entrada, cwd):
     if nome == "Bash":
         comando = entrada.get("command") or ""
         return bool(cria_pr(comando, cwd) or "merge" in comando or push_para_a_main(comando, cwd)
-                    or US_DECLARADO.search(comando) or evento_fase("Bash", entrada) == FASE_JUNTAR)
+                    or US_DECLARADO.search(comando) or evento_fase("Bash", entrada) == FASE_JUNTAR
+                    or e_commit_com_changelog(comando))
     if nome == "Skill":
         return fase_por_skill(entrada.get("skill")) is not SEM_MUDANCA
+    if nome == "Agent":
+        return e_agent_sonnet(nome, entrada)
     return nome.endswith(("create_pull_request", "merge_pull_request", "send_message"))
 
 
@@ -976,7 +1003,7 @@ def tratar_estado(evento, entrada):
 
         if evento == "PostToolUse":
             # a própria chamada pode ainda não estar no transcript: é o último evento
-            nova_fase = evento_fase(nome_f, entrada_f, lancador)
+            nova_fase = evento_fase(nome_f, entrada_f, lancador, fase)
             if nova_fase is not SEM_MUDANCA:
                 fase = nova_fase
             entregou = entregou or nova_fase == FASE_ENTREGUE
