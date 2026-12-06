@@ -31,6 +31,9 @@ python3 -m json.tool plugins/metodo/hooks/hooks.json >/dev/null || {
 echo "tudo verde"
 """
 
+# O ambiente herdado sem METODO_NA_FILA: se a suite correr dentro da fila (#245), os testes da espera não podiam herdá-la.
+SEM_FILA = {k: v for k, v in os.environ.items() if k != "METODO_NA_FILA"}
+
 PACKAGE_COM_OS_TRES = '{"name": "manager", "scripts": {"lint": "x", "check": "x", "test": "x"}}\n'
 
 
@@ -68,7 +71,7 @@ class RepoDeBrincar(unittest.TestCase):
     def correr(self, sessao=None, entrada=None, cwd=None, args=(), path=None, extra_env=None, hook=HOOK):
         # HOME vazio: sem nvm, e nada da máquina de quem corre os testes.
         # METODO_FILA_DIR na pasta do teste: nunca a fila (os locks em /tmp) da máquina (#181).
-        env = dict(os.environ, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo,
+        env = dict(SEM_FILA, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo,
                    METODO_FILA_DIR=self.tmp)
         env.update(extra_env or {})
         if path:
@@ -120,7 +123,7 @@ class VerificarFim(RepoDeBrincar):
         env = {"METODO_FILA_DIR": pasta, "METODO_VAGAS": "1", "METODO_FILA_PASSO": "0.05"}
         p = subprocess.Popen(["bash", HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True,
-                             env=dict(os.environ, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo, **env))
+                             env=dict(SEM_FILA, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo, **env))
         p.stdin.write('{"hook_event_name": "Stop"}')
         p.stdin.close()
         time.sleep(0.8)
@@ -141,7 +144,7 @@ class VerificarFim(RepoDeBrincar):
         env = {"METODO_FILA_DIR": pasta, "METODO_VAGAS": "1", "METODO_FILA_PASSO": "0.05"}
         p = subprocess.Popen(["bash", copia], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True,
-                             env=dict(os.environ, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo, **env))
+                             env=dict(SEM_FILA, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo, **env))
         p.stdin.write('{"hook_event_name": "Stop"}')
         p.stdin.close()
         time.sleep(0.8)
@@ -149,6 +152,26 @@ class VerificarFim(RepoDeBrincar):
         dono.stdin.close()
         self.assertEqual(p.wait(timeout=20), 0, p.stderr.read())
         self.assertTrue(self.verificacao_correu())
+
+    def test_uma_copia_sem_o_plugin_dentro_de_uma_vaga_nao_espera_por_si_propria(self):
+        # #245: com METODO_NA_FILA (já se corre dentro de uma vaga) não se pede outra, mesmo com a única vaga tomada.
+        pasta = os.path.join(self.tmp, "locks")
+        os.mkdir(pasta)
+        copia = os.path.join(self.tmp, "copia", "verificar-fim.sh")  # sem fila.sh ao lado
+        os.makedirs(os.path.dirname(copia))
+        shutil.copy(HOOK, copia)
+        dono = self.segurar_vaga(pasta)
+        self.escrever("plugins/metodo/hooks/gastos.py", "x = 2\n")
+        env = {"METODO_FILA_DIR": pasta, "METODO_VAGAS": "1", "METODO_FILA_PASSO": "0.05",
+               "METODO_FILA_MAX": "30", "METODO_NA_FILA": "1"}
+        p = subprocess.Popen(["bash", copia], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True,
+                             env=dict(SEM_FILA, **GIT_ENV, HOME=self.tmp, CLAUDE_PROJECT_DIR=self.repo, **env))
+        p.stdin.write('{"hook_event_name": "Stop"}')
+        p.stdin.close()
+        self.assertEqual(p.wait(timeout=10), 0, p.stderr.read())
+        self.assertTrue(self.verificacao_correu())
+        dono.stdin.close()
 
     def stop_do_plugin(self):
         with open(HOOKS_JSON) as f:

@@ -546,6 +546,31 @@ class PerguntasNoChat(Base):
         self.assertEqual(self.perguntar(escrito("1. Faz sentido assim?\n- 1a. Simples demais\n- 1b. Não — b"),
                                         entrada_da_ferramenta=sim_nao), RECUSA)
 
+    def test_lista_vertical_com_negrito_passa(self):
+        # #265: o formato pedido — número e pergunta a negrito, cada opção na sua linha por baixo
+        vertical = ("**1. Onde guardamos as respostas ditadas?**\n"
+                    "1a. No transcript (recomendada) — lê-se depois\n"
+                    "1b. Num ficheiro — docs/respostas.md\n\n"
+                    "**2. Quem pode responder no chat?**\n"
+                    "2a. Só ele — a pessoa da sessão\n"
+                    "2b. Qualquer um — também sub-agentes\n\n"
+                    "Podes responder no seletor ou aqui, por exemplo «1a, 2b».")
+        self.assertIsNone(self.perguntar(escrito(vertical)))
+
+    def test_paragrafo_corrido_com_as_opcoes_na_mesma_linha_recusa(self):
+        # #265: caso real (taskmanager, «Perguntando #386») — as perguntas e as opções numa só frase
+        corrido = ("Antes de avançar: 1. Onde guardamos as respostas ditadas? 1a. No transcript (recomendada), "
+                   "1b. Num ficheiro; 2. Quem pode responder no chat? 2a. Só ele, 2b. Qualquer um. "
+                   "Responde no seletor ou aqui.")
+        self.assertEqual(self.perguntar(escrito(corrido)), RECUSA)
+        self.assertIn("1b", self.razao)
+
+    def test_paragrafo_corrido_depois_da_recusa_recusa_outra_vez(self):
+        corrido = ("1. Onde guardamos as respostas ditadas? 1a. No transcript, 1b. Num ficheiro. "
+                   "2. Quem pode responder no chat? 2a. Só ele, 2b. Qualquer um.")
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        escrito(corrido)), RECUSA)
+
     def test_opcao_tem_de_estar_na_linha_do_seu_marcador(self):
         self.assertEqual(self.perguntar(escrito(LISTA.replace("1b. Num ficheiro", "1b. Outro").replace(
             "2b. Qualquer um", "2b. Qualquer um, Num ficheiro"))), RECUSA)

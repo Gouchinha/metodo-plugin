@@ -23,9 +23,11 @@ maneira como a sessão começava e depois das respostas às perguntas.
   Claude ou pergunta, ou diz porque é trivial e tenta de novo. Sub-agentes
   (agent_id na entrada) passam sempre.
 - PreToolUse de AskUserQuestion (spec 025, US2): antes de o seletor abrir, as
-  perguntas desse bloco têm de estar escritas no chat — o início de cada
-  pergunta e o rótulo de cada opção na linha do seu marcador (1a, 1b…, palavra
-  inteira). A comparação ignora maiúsculas, acentos, pontuação, negrito, crases
+  perguntas desse bloco têm de estar escritas no chat, na vertical — o início de
+  cada pergunta numa linha que abre com o seu número (1.) e o rótulo de cada opção
+  numa linha que abre com o seu marcador (1a, 1b…, palavra inteira); antes do
+  marcador só espaços, tópico, citação ou negrito, por isso um parágrafo corrido
+  é recusado (#265). A comparação ignora maiúsculas, acentos, pontuação, negrito, crases
   e o sufixo «(Recommended)»/«(Recomendada)» que o seletor acrescenta. Lê do
   transcript o texto que o Claude escreveu desde a última mensagem dele, no mesmo
   turno ou em mensagens anteriores: blocos `text` e as narrações (a plataforma
@@ -315,10 +317,14 @@ def tem(palavras, texto):
     return re.search(r"(?<!\w)" + re.escape(palavras) + r"(?!\w)", texto) is not None
 
 
+ABRE_A_LINHA = r"^[\s>*_\-•·]*"  # o que pode vir antes do marcador: espaços, citação, negrito, tópico
+
+
 def depois_do_marcador(marcador, linha):
-    """O que vem na linha a seguir ao marcador («1a»), ou None se a linha não o tem."""
-    m = re.search(r"(?<!\w)" + re.escape(marcador) + r"(?!\w)", linha)
-    return linha[m.end():] if m else None
+    """O que vem na linha a seguir ao marcador («1a», «1.»), já normalizado, ou None se o marcador
+    não abre a linha (#265: num parágrafo corrido, «… 1a. Sim, 1b. Não» não conta)."""
+    m = re.match(ABRE_A_LINHA + marcador, linha, re.I)
+    return normalizar(linha[m.end():]) if m else None
 
 
 def assinatura(entrada_da_ferramenta):
@@ -398,21 +404,22 @@ def falta_no_chat(entrada_da_ferramenta, escrito):
     perguntas = entrada_da_ferramenta.get("questions") if isinstance(entrada_da_ferramenta, dict) else None
     if not isinstance(perguntas, list) or not perguntas:
         return None
-    texto = normalizar(escrito)
-    linhas = [normalizar(l) for l in escrito.splitlines()]
+    linhas = escrito.splitlines()
     faltas = []
     for n, p in enumerate(perguntas, 1):
         if not isinstance(p, dict) or not isinstance(p.get("question"), str) or not isinstance(p.get("options"), list):
             return None
         inicio = normalizar(" ".join(p["question"].split()[:PALAVRAS_DO_INICIO]))
-        if inicio and not tem(inicio, texto):
-            faltas.append(f"a pergunta {n} («{' '.join(p['question'].split()[:PALAVRAS_DO_INICIO])}…»)")
+        if inicio and not any((r := depois_do_marcador(rf"{n}\s*[.)](?!\d)", l)) is not None and tem(inicio, r)
+                              for l in linhas):
+            faltas.append(f"a pergunta {n} («{' '.join(p['question'].split()[:PALAVRAS_DO_INICIO])}…») "
+                          f"numa linha que abre com {n}.")
         for letra, o in zip("abcdefghijklmnopqrstuvwxyz", p["options"]):
             etiqueta = o.get("label") if isinstance(o, dict) and isinstance(o.get("label"), str) else ""
             rotulo = rotulo_normalizado(etiqueta)
-            if rotulo and not any((r := depois_do_marcador(f"{n}{letra}", l)) is not None and tem(rotulo, r)
+            if rotulo and not any((r := depois_do_marcador(rf"{n}{letra}(?!\w)", l)) is not None and tem(rotulo, r)
                                   for l in linhas):
-                faltas.append(f"a opção {n}{letra} («{SUFIXO_RECOMENDADA.sub('', etiqueta).strip()}») na linha do marcador {n}{letra}")
+                faltas.append(f"a opção {n}{letra} («{SUFIXO_RECOMENDADA.sub('', etiqueta).strip()}») numa linha que abre com {n}{letra}")
     return faltas
 
 

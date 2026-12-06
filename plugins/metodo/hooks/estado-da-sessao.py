@@ -27,7 +27,8 @@ Depois do nome da regra dos nomes (ÁS, MONEY 2…), o nome mostra:
    com uma lista "Depois do merge, testar"), ✅ merged (fundida, sem nada a
    testar). Fundida passa logo a 🧪 ou ✅, sem esperar pelos workflows (o
    🚀 deploy saiu na spec 020). 🏁 arquivar é posto à mão pelo /metodo:fecho,
-   no fim, quando se pode arquivar (era ⚫ fechado até à spec 020).
+   no fim, quando se pode arquivar (era ⚫ fechado até à spec 020); no lançador é posto
+   pelo --arquivar (spec 057).
    Uma PR só de docs (todos os ficheiros, do `files` da PR, em docs/ na raiz;
    sem lista conta como implementação) tem nome próprio (spec 013):
    📄 PR docs e ✅ docs merged — nunca testar, e fica guardada logo que
@@ -75,6 +76,12 @@ testar_estado_da_sessao.py, ao lado.
 cada lote; o PostToolUse desse Bash põe a fase 🧩 a juntar, que a PR aberta acaba (passa ao estado
 das PRs). Só conta a invocação sozinha num segmento do comando (um grep que a mencione não).
 
+`estado-da-sessao.py --arquivar` (057): o lançador corre-o quando o `arquivar.py decidir` dá `arquivar`
+para ele (todos os lotes fundidos, nenhuma filha viva); o PostToolUse desse Bash põe a fase
+🏁 arquivar, que um `--juntar` (lote novo), uma PR aberta ou fundida, ou uma sessão nova lançada
+(`create_session`) acabam. Só conta a invocação
+sozinha num segmento do comando.
+
 Modo de linha de comando, sem stdin: `estado-da-sessao.py --us <n>/<total>`
 imprime uma linha e sai 0 — é o Claude quem o corre no início de cada User
 Story (ver skills/us/SKILL.md); o PostToolUse deste Bash é que muda o estado
@@ -90,6 +97,9 @@ lançador cria fica com ele (pedido dele, 2026-10-09). O título com o nome de a
 regra, no CLI e em todos os pedidos à app, até passar a LANÇADOR.
 Na nuvem sem reserva (contentor novo: o ~/.claude é efémero), o hook não sabe o nome: o pedido que
 devolve manda pôr « LANÇADOR» ao título que lá está e correr o --nome com ele, que guarda o nome (#181).
+Esse pedido sai também num UserPromptSubmit (spec 057): na nuvem, sem reserva, com um --lancador já
+corrido no transcript, uma vez por contentor (marca `pedido_lancador` no estado da sessão) — assim o
+lançador recupera o nome depois de o contentor ser trocado.
 
 `estado-da-sessao.py --nome "<nome>"` (só na nuvem): o Claude corre-o depois de pôr, com o
 set_session_title, o nome da regra numa sessão de nuvem aberta à mão (o pedido vem do
@@ -133,6 +143,8 @@ US_DECLARADO = re.compile(r"estado-da-sessao\.py[\"']?\s+--us\s+(\d+)/(\d+)")
 LANCADOR_DECLARADO = re.compile(r"^\s*python3?\s+[\"']?[^\"'\s]*estado-da-sessao\.py[\"']?\s+--lancador\s*$")
 # só a invocação, sozinha num segmento do comando (o caminho pode vir entre aspas ou plicas)
 JUNTAR_DECLARADO = re.compile(r"^\s*python3?\s+[\"']?[^\"'\s]*estado-da-sessao\.py[\"']?\s+--juntar\s+\S+\s*$")
+# 057: o lançador declara que já se pode arquivar; mesma regra (a invocação sozinha num segmento)
+ARQUIVAR_DECLARADO = re.compile(r"^\s*python3?\s+[\"']?[^\"'\s]*estado-da-sessao\.py[\"']?\s+--arquivar\s*$")
 SUFIXO_LANCADOR = "LANÇADOR"
 # o nome que o Claude deu a uma sessão de nuvem aberta à mão (nome-da-sessao.py, spec 035 US5),
 # com o nome entre aspas ou plicas, sozinho num segmento do comando
@@ -181,7 +193,7 @@ FASE_JUNTAR = "🧩 a juntar"  # 053: o lançador a juntar um lote (declarado co
 FASES_FIXAS = ("💡 triagem", "🐞 bug", "🔨 US", "🔍 revisão", FASE_ENTREGUE, FASE_JUNTAR)
 # por prioridade: a de implementação ganha à de docs no mesmo degrau, e aberta ganha a fundida (spec 013)
 ESTADOS_PR = ("🔴 CI vermelho", "🔵 PR aberto", "📄 PR docs", "🧪 testar", "✅ merged", "✅ docs merged")
-ESTADO_ARQUIVAR = "🏁 arquivar"  # posto à mão pelo /metodo:fecho (spec 020)
+ESTADO_ARQUIVAR = "🏁 arquivar"  # posto à mão pelo /metodo:fecho (spec 020) e pelo --arquivar (057)
 # já não se põem (spec 020), mas um título com eles continua a ser da regra e troca-se
 ESTADOS_ANTIGOS = ("🔴 CI docs", "📝 docs feitos", "🚀 deploy", "⚫ fechado")
 US_COM_NUMERO = re.compile(r"^🔨 US\d+/\d+$")
@@ -432,6 +444,8 @@ def evento_fase(nome, entrada, lancador=None, fase_atual=None):
             return FASE_CODIGO
         if nome == "Bash" and e_commit_com_changelog(entrada.get("command") or ""):
             return FASE_CODIGO
+    if fase_atual == ESTADO_ARQUIVAR and nome.endswith("create_session"):
+        return ""  # 057: o lançador voltou a lançar, já não está para arquivar
     if lancador and nome.endswith("send_message"):
         return FASE_ENTREGUE if entrada.get("session_id") == lancador else SEM_MUDANCA
     if nome == "Skill":
@@ -443,6 +457,8 @@ def evento_fase(nome, entrada, lancador=None, fase_atual=None):
             return f"🔨 US{m.group(1)}/{m.group(2)}"
         if any(JUNTAR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
             return FASE_JUNTAR
+        if any(ARQUIVAR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
+            return ESTADO_ARQUIVAR
         return SEM_MUDANCA
     return SEM_MUDANCA
 
@@ -891,18 +907,39 @@ def pedido_lancador_sem_nome():
     )
 
 
+def lancador_no_transcript(caminho):
+    """057: o transcript tem um Bash com o `--lancador` corrido (a invocação sozinha num segmento):
+    a prova de que a sessão é um lançador, que atravessa os contentores."""
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            for l in f:
+                try:
+                    d = json.loads(l)
+                except ValueError:
+                    continue
+                for b in blocos(d, "tool_use"):
+                    if b.get("name") != "Bash" or not isinstance(b.get("input"), dict):
+                        continue
+                    comando = b["input"].get("command") or ""
+                    if any(LANCADOR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
+                        return True
+    except OSError:
+        pass
+    return False
+
+
 def relevante_para_post_tool_use(nome, entrada, cwd):
     entrada = entrada or {}
     if nome == "Bash":
         comando = entrada.get("command") or ""
         return bool(cria_pr(comando, cwd) or "merge" in comando or push_para_a_main(comando, cwd)
-                    or US_DECLARADO.search(comando) or evento_fase("Bash", entrada) == FASE_JUNTAR
+                    or US_DECLARADO.search(comando) or evento_fase("Bash", entrada) in (FASE_JUNTAR, ESTADO_ARQUIVAR)
                     or e_commit_com_changelog(comando))
     if nome == "Skill":
         return fase_por_skill(entrada.get("skill")) is not SEM_MUDANCA
     if nome == "Agent":
         return e_agent_sonnet(nome, entrada)
-    return nome.endswith(("create_pull_request", "merge_pull_request", "send_message"))
+    return nome.endswith(("create_pull_request", "merge_pull_request", "send_message", "create_session"))
 
 
 @contextlib.contextmanager
@@ -1032,6 +1069,13 @@ def tratar_estado(evento, entrada):
             lancada = tornar_lancada(sess, transcript, entrada.get("prompt") or "")
         r = reserva_ou_guardada(sess, guardado)
         nome = r.get("nome")
+        if (not nome and evento == "UserPromptSubmit" and na_nuvem() and not guardado.get("pedido_lancador")
+                and transcript.endswith(".jsonl")):
+            # 057: contentor novo, sem reserva: o transcript lê-se uma só vez por contentor; se o --lancador
+            # já correu, pede-se o nome (um --lancador que venha depois é tratado pelo PostToolUse dele)
+            guardado["pedido_lancador"] = True
+            if lancador_no_transcript(transcript):
+                saida["additionalContext"] = pedido_lancador_sem_nome()
         if nome:
             estado = estado_atual(fase, prs, lote_pr)
             simbolo = simbolo_do_modo(transcript, entrada.get("prompt") or "")
@@ -1066,6 +1110,8 @@ def tratar_lancador(entrada):
     mudanca = tornar_lancador(sess)
     if not mudanca:
         if na_nuvem():  # #181: sem reserva o hook não sabe o nome; o Claude acrescenta o sufixo
+            with estado_sessao(sess) as guardado:
+                guardado["pedido_lancador"] = True  # 057: já pediu, a mensagem seguinte não repete
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                      "additionalContext": pedido_lancador_sem_nome()}},
                              ensure_ascii=False))
@@ -1099,6 +1145,11 @@ def modo_juntar(arg):
     return 0
 
 
+def modo_arquivar():
+    print(f"Estado: {ESTADO_ARQUIVAR} — o nome da sessão muda a seguir.")
+    return 0
+
+
 def modo_nome(arg):
     if not (arg or "").strip():
         print("estado-da-sessao: --nome pede o nome da sessão", file=sys.stderr)
@@ -1120,6 +1171,8 @@ if __name__ == "__main__":
         sys.exit(modo_us(sys.argv[2] if len(sys.argv) > 2 else None))
     if len(sys.argv) > 1 and sys.argv[1] == "--juntar":
         sys.exit(modo_juntar(sys.argv[2] if len(sys.argv) > 2 else None))
+    if len(sys.argv) > 1 and sys.argv[1] == "--arquivar":
+        sys.exit(modo_arquivar())
     if len(sys.argv) > 1 and sys.argv[1] == "--nome":
         sys.exit(modo_nome(sys.argv[2] if len(sys.argv) > 2 else None))
     if len(sys.argv) > 1 and sys.argv[1] == "--lancador":

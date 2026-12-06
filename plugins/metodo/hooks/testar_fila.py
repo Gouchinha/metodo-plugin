@@ -34,7 +34,9 @@ class Fila(unittest.TestCase):
             p.wait()
 
     def env(self, **extra):
-        env = dict(os.environ, METODO_FILA_DIR=self.locks, METODO_VAGAS="2", METODO_FILA_PASSO="0.05")
+        # Sem METODO_NA_FILA herdada: a suite pode correr dentro da fila (#245) e os testes da espera deixavam de esperar.
+        base = {k: v for k, v in os.environ.items() if k != "METODO_NA_FILA"}
+        env = dict(base, METODO_FILA_DIR=self.locks, METODO_VAGAS="2", METODO_FILA_PASSO="0.05")
         env.update({k: str(v) for k, v in extra.items()})
         return {k: v for k, v in env.items() if v != "None"}
 
@@ -59,6 +61,27 @@ class Fila(unittest.TestCase):
 
     def libertar(self, nome):
         open(os.path.join(self.tmp, nome + ".liberta"), "w").close()
+
+    def correr_aninhado(self, niveis, **extra):
+        """fila.sh dentro de fila.sh (<niveis> vezes) a correr `echo dentro`; o tempo limite curto apanha a espera por si própria."""
+        comando = ["bash", FILA] * (niveis - 1) + ["bash", "-c", "echo dentro; exit 7"]
+        p = self.lancar(*comando, **extra)
+        inicio = time.time()
+        try:
+            saida, _ = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail("a fila aninhada ficou à espera de uma vaga que o próprio antepassado tem (#245)")
+        return p.returncode, saida.strip(), time.time() - inicio
+
+    def test_fila_dentro_da_fila_com_uma_vaga_nao_espera_por_si_propria(self):
+        codigo, saida, duracao = self.correr_aninhado(2, METODO_VAGAS=1, METODO_FILA_MAX=30)
+        self.assertEqual((codigo, saida), (7, "dentro"))
+        self.assertLess(duracao, 5)
+
+    def test_tres_niveis_com_duas_vagas_nao_esperam(self):
+        codigo, saida, duracao = self.correr_aninhado(3, METODO_VAGAS=2, METODO_FILA_MAX=30)
+        self.assertEqual((codigo, saida), (7, "dentro"))
+        self.assertLess(duracao, 5)
 
     def test_a_terceira_espera_que_uma_das_outras_saia(self):
         self.espera_a_espera("a")

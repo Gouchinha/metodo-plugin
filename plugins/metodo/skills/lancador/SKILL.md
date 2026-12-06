@@ -70,6 +70,8 @@ num lançador `SKILL`, a primeira sessão lançada fica `SKILL`, as outras
 `SKILL 2`, `SKILL 3`… Na app, segue o pedido que o hook devolve para mudar o
 título. Na nuvem, se o hook não tiver nome guardado (contentor novo), o pedido
 manda pôr « LANÇADOR» ao título que lá está e guardá-lo com o `--nome`.
+Num contentor novo da nuvem, o hook volta a mandar esse pedido sozinho, uma vez, à
+primeira mensagem dele (spec 057): não é preciso correr o `--lancador` outra vez.
 
 O hook dos nomes lê a reserva, por isso o nome fica livre logo. Mas um
 `nome-da-sessao.py` anterior a 2026-10-09 lia o título do registo, que só
@@ -742,8 +744,11 @@ lançador ficam com ele.
   - `nao` → nada; se o motivo é dele (uma pergunta, um merge), vai para «À tua
     espera».
 - **O lançador não se arquiva.** O mesmo `decidir`, com `caso: lancador`,
-  `filhas_vivas` e `itens_em_espera`: com `arquivar`, diz-lhe «podes arquivar o
-  lançador»; quem arquiva é ele.
+  `filhas_vivas` e `itens_em_espera`: com `arquivar`, corre
+  `python3 <plugin>/hooks/estado-da-sessao.py --arquivar` (a partir da pasta
+  desta skill: `../../hooks/estado-da-sessao.py`), sozinho no comando, e diz-lhe
+  «podes arquivar o lançador» na mesma resposta (o nome passa a `🏁 arquivar`,
+  spec 057); quem arquiva é ele.
 - Nunca se chama `archive_session` sem o `decidir` ter dado `arquivar` na mesma
   resposta.
 

@@ -345,10 +345,26 @@ automático»).
 Antes de cada `AskUserQuestion` (aqui ou em qualquer outro passo), as perguntas
 desse bloco escrevem-se primeiro no chat, no mesmo turno (spec 025):
 
-- perguntas numeradas (`1.`, `2.`), na ordem do seletor;
-- opções por letra com o número da pergunta (`1a`, `1b`), na ordem do seletor,
-  a recomendada marcada `(recomendada)` e uma linha curta por opção;
+- perguntas numeradas (`1.`, `2.`), na ordem do seletor, cada uma numa linha
+  própria, com o número e a pergunta a negrito (`**1. Onde guardamos…?**`);
+- opções por letra com o número da pergunta (`1a.`, `1b.`), na ordem do
+  seletor, **cada uma na sua linha**, por baixo da pergunta, a recomendada
+  marcada `(recomendada)` e uma descrição curta;
 - no fim, uma linha: pode responder no seletor ou aqui, por exemplo «1a, 2c».
+
+Nunca num parágrafo corrido: no telemóvel não se lê. Assim:
+
+```
+**1. Onde guardamos as respostas ditadas?**
+1a. No transcript (recomendada) — lê-se depois
+1b. Num ficheiro — docs/respostas.md
+
+**2. Quem pode responder no chat?**
+2a. Só ele — a pessoa da sessão
+2b. Qualquer um — também sub-agentes
+
+Podes responder no seletor ou aqui, por exemplo «1a, 2b».
+```
 
 Logo a seguir abre-se o seletor com as mesmas perguntas e opções, pela mesma
 ordem: a lista não o substitui. Com vários blocos seguidos, cada um vem

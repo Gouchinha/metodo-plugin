@@ -13,6 +13,9 @@
 # - Spec 033, US3: se o comando passa e a árvore estava limpa antes, deixa em
 #   `$(git rev-parse --git-dir)/metodo-verificado` o hash da árvore verificada
 #   (`HEAD^{tree}`), que o hook do `git push` confere (marcador da spec 039).
+# - Issue #245: ao apanhar uma vaga exporta `METODO_NA_FILA=1`; quem a encontra
+#   já definida corre dentro da vaga de um antepassado e não pede outra (senão
+#   uma fila dentro da fila esperava por si própria até ao tempo limite).
 #
 # Variáveis, para os testes: METODO_FILA_DIR (onde ficam os locks, por omissão
 # /tmp), METODO_FILA_AVISO (segundos entre avisos, 30), METODO_FILA_PASSO
@@ -55,7 +58,9 @@ apanhar() {
 
 inicio=$SECONDS
 ultimo_aviso=-999999
-while ! apanhar; do
+fora_da_fila=
+# Já dentro de uma vaga (de um antepassado): não pede outra nem espera (#245).
+while [ -z "${METODO_NA_FILA:-}" ] && ! apanhar; do
 	espera=$((SECONDS - inicio))
 	if [ "$espera" -ge "$maximo" ]; then
 		if [ "$maximo" -ge 60 ]; then
@@ -63,6 +68,7 @@ while ! apanhar; do
 		else
 			echo "fila: $maximo s à espera, corre fora da fila" >&2
 		fi
+		fora_da_fila=1
 		break
 	fi
 	if [ $((SECONDS - ultimo_aviso)) -ge "$aviso" ]; then
@@ -71,6 +77,9 @@ while ! apanhar; do
 	fi
 	sleep "$passo"
 done
+# Com vaga tomada, o que correr daqui para baixo sabe que já está na fila (#245).
+# Fora da fila (tempo limite) não há vaga, por isso não se exporta.
+[ -n "$fora_da_fila" ] || export METODO_NA_FILA=1
 
 # Árvore limpa antes de correr: o hash é o do que se verifica (spec 033, US3).
 arvore=

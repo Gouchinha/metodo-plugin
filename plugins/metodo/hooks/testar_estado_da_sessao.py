@@ -1912,6 +1912,71 @@ class Casos(Base):
         saida = self.mensagem([humano(), *self.juntar()], titulo="MONEY 2 LANÇADOR 🏁 arquivar")
         self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🧩 a juntar")
 
+    ARQUIVAR = "python3 ../../hooks/estado-da-sessao.py --arquivar"
+
+    def arquivar(self):
+        return bash(self.ARQUIVAR, "Estado: 🏁 arquivar — o nome da sessão muda a seguir.")
+
+    def test_lancador_arquivar_declarado(self):
+        self.como_lancador()
+        saida = self.mensagem([humano(), *self.arquivar()], titulo="MONEY 2 LANÇADOR")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertIn('"MONEY 2 LANÇADOR 🏁 arquivar"', saida.get("additionalContext", ""))
+
+    def test_lancador_arquivar_logo_a_seguir_ao_comando(self):
+        self.como_lancador()
+        saida = self.depois_de(f'python3 "/x/hooks/estado-da-sessao.py" --arquivar', "Estado: 🏁 arquivar")
+        self.assertIn('"MONEY 2 LANÇADOR 🏁 arquivar"', saida.get("additionalContext", ""))
+
+    def test_lancador_arquivar_acaba_com_um_juntar_novo(self):
+        self.como_lancador()
+        linhas = [humano(), *self.arquivar(), *self.juntar("B")]
+        saida = self.mensagem(linhas, titulo="MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🧩 a juntar")
+
+    def test_lancador_arquivar_acaba_com_uma_pr_aberta(self):
+        self.como_lancador()
+        self.prs({7: ("OPEN", "")})
+        linhas = [humano(), *self.arquivar(), *pr_criada(7)]
+        saida = self.mensagem(linhas, titulo="MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR 🔵 PR aberto")
+
+    def test_lancador_arquivar_acaba_quando_lanca_uma_sessao_nova(self):
+        self.como_lancador()
+        linhas = [humano(), *self.arquivar(), *chamada("mcp__claude-code-remote__create_session", {"prompt": "x"})]
+        saida = self.mensagem(linhas, titulo="MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR")
+
+    def test_lancador_arquivar_acaba_logo_a_seguir_ao_create_session(self):
+        self.como_lancador()
+        linhas = [humano(), *self.arquivar()]
+        self.mensagem(linhas, titulo="MONEY 2 LANÇADOR")  # o nome já mostra 🏁 arquivar
+        saida = self.depois_de("", "ok", linhas=linhas, tool_name="mcp__claude-code-remote__create_session",
+                               tool_input={"prompt": "x"})
+        self.assertIn('"MONEY 2 LANÇADOR"', saida.get("additionalContext", ""))
+
+    def test_lancador_arquivar_acaba_com_um_merge_sem_nada_a_testar(self):
+        self.como_lancador()
+        self.prs({7: ("MERGED", NADA_A_TESTAR)})
+        linhas = [humano(), *self.arquivar(), *bash("gh pr merge 7 --merge", "")]
+        saida = self.mensagem(linhas, titulo="MONEY 2 LANÇADOR 🏁 arquivar")
+        self.assertEqual(saida.get("sessionTitle"), "MONEY 2 LANÇADOR ✅ merged")
+
+    def test_arquivar_cli(self):
+        r = subprocess.run([sys.executable, HOOK, "--arquivar"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stdout.strip()),
+                         (0, "Estado: 🏁 arquivar — o nome da sessão muda a seguir."))
+
+    def test_arquivar_so_mencionado_num_grep_nao_conta(self):
+        self.como_lancador()
+        for comando in ('grep -rn "estado-da-sessao.py --arquivar" docs',
+                        "echo python3 estado-da-sessao.py --arquivar",
+                        'git commit -m "corre estado-da-sessao.py --arquivar"'):
+            self.assertEqual(self.depois_de(comando, "x"), {})
+            saida = self.mensagem([humano(), *bash(comando, "x")], titulo="MONEY 2 LANÇADOR")
+            self.assertNotIn("sessionTitle", saida)
+
     def test_juntar_cli(self):
         r = subprocess.run([sys.executable, HOOK, "--juntar", "A"], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout.strip()),
@@ -2165,6 +2230,75 @@ class Nuvem035(unittest.TestCase):
         self.env["CLAUDE_CODE_ENVIRONMENT_KIND"] = "bridge"
         self.assertEqual(self.nome_declarado(self.LANCAR), {})
         self.assertEqual(self.reservas(), {})
+
+    # --- spec 057 US1: o lançador recupera o nome num contentor novo, a partir do transcript
+    def lancador_corrido(self):
+        """O transcript de um lançador cujo contentor foi trocado: o --lancador já correu, a reserva não existe."""
+        return [humano("lança as sessões"), *bash(self.LANCAR, "Esta sessão passa a lançador")]
+
+    def test_057_lancador_no_transcript_sem_reserva_pede_o_nome(self):
+        saida = self.mensagem(self.lancador_corrido(), titulo="Lançador para claudekit")
+        pedido = saida.get("additionalContext", "")
+        for parte in ("LANÇADOR", "--nome", "set_session_title", HOOK):
+            self.assertIn(parte, pedido)
+        self.assertEqual(self.reservas(), {})  # a reserva só nasce do --nome que o Claude corre a seguir
+
+    def test_057_o_pedido_so_sai_uma_vez_por_contentor(self):
+        linhas = self.lancador_corrido()
+        self.assertIn("LANÇADOR", self.mensagem(linhas, titulo="x").get("additionalContext", ""))
+        self.assertEqual(self.mensagem(linhas + [humano("outra")], titulo="x"), {})
+
+    def test_057_sem_lancador_no_transcript_nao_pede_nada(self):
+        self.assertEqual(self.mensagem([humano("olá"), *skill("metodo:us")], titulo="x"), {})
+
+    def test_057_lancador_so_mencionado_nao_conta(self):
+        linhas = [humano("olá"),
+                  *bash('grep -rn "estado-da-sessao.py --lancador" docs', "docs/x.md:1"),
+                  *bash("echo python3 estado-da-sessao.py --lancador", "python3 estado-da-sessao.py --lancador"),
+                  *bash('git commit -m "corre estado-da-sessao.py --lancador"', "ok")]
+        self.assertEqual(self.mensagem(linhas, titulo="x"), {})
+
+    def test_057_no_servidor_nao_pede_nada(self):
+        self.env["CLAUDE_CODE_ENVIRONMENT_KIND"] = "bridge"
+        self.assertEqual(self.mensagem(self.lancador_corrido(), titulo="x"), {})
+
+    def test_057_depois_do_nome_os_estados_chegam_ao_titulo(self):
+        linhas = self.lancador_corrido()
+        self.mensagem(linhas, titulo="X LANÇADOR")
+        self.nome_declarado('python3 "/x/estado-da-sessao.py" --nome "X LANÇADOR"')
+        linhas += self.nome_ja_corrido() + bash("python3 ../../hooks/estado-da-sessao.py --juntar A",
+                                                "Estado: 🧩 a juntar o lote A")
+        saida = self.mensagem(linhas, titulo="X LANÇADOR")
+        self.assertEqual(saida.get("sessionTitle"), "X LANÇADOR 🧩 a juntar")
+        self.assertIn('"X LANÇADOR 🧩 a juntar"', saida.get("additionalContext", ""))
+
+    def nome_ja_corrido(self):
+        return bash('python3 "/x/estado-da-sessao.py" --nome "X LANÇADOR"', "Nome da sessão: «X LANÇADOR»")
+
+    def test_057_o_pedido_do_post_tool_use_conta_como_o_do_contentor(self):
+        self.nome_declarado(self.LANCAR)  # PostToolUse do --lancador sem reserva: já pede
+        self.assertEqual(self.mensagem(self.lancador_corrido(), titulo="x"), {})
+
+    def test_057_o_transcript_le_se_uma_so_vez_por_contentor(self):
+        # comportamento esperado: sem --lancador a primeira mensagem marca o contentor; um --lancador que
+        # venha depois é tratado pelo PostToolUse dele, não por uma mensagem seguinte
+        self.assertEqual(self.mensagem([humano("olá")], titulo="x"), {})
+        self.assertEqual(self.mensagem(self.lancador_corrido(), titulo="x"), {})
+
+    def test_057_reserva_so_guardada_nao_pede_o_nome(self):
+        os.makedirs(os.path.join(self.tmp, "metodo-estado"), exist_ok=True)
+        with open(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json"), "w") as f:
+            json.dump({"reserva": {"nome": "X LANÇADOR"}}, f)
+        saida = self.mensagem(self.lancador_corrido(), titulo="X LANÇADOR")
+        self.assertNotIn("--nome", saida.get("additionalContext", ""))
+
+    def test_057_post_tool_use_relevante_nao_pede_o_nome(self):
+        saida = self.correr({"hook_event_name": "PostToolUse", "session_id": "s1",
+                             "transcript_path": self.transcript(self.lancador_corrido()), "cwd": self.repo,
+                             "tool_name": "Bash",
+                             "tool_input": {"command": 'git commit -m "x\n\nChangelog: interno"'},
+                             "tool_response": {"stdout": "", "stderr": ""}})
+        self.assertNotIn("--nome", saida.get("additionalContext", ""))
 
     def test_modo_nome_na_linha_de_comando(self):
         r = subprocess.run([sys.executable, HOOK, "--nome", "SKILL 2"], capture_output=True, text=True)

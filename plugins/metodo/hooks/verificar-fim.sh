@@ -55,6 +55,8 @@ na_fila() {
 		[ -f "$fila" ] && { bash "$fila" "$@"; return; }
 	done
 	# Sem a fila.sh: a mesma convenção de locks, direta.
+	# Já dentro de uma vaga de um antepassado (#245): não pede outra.
+	[ -n "${METODO_NA_FILA:-}" ] && { "$@"; return; }
 	dir="${METODO_FILA_DIR:-/tmp}"
 	vagas="${METODO_VAGAS:-$(($(nproc 2>/dev/null || echo 2) / 2))}"
 	[ "$vagas" -ge 1 ] 2>/dev/null || vagas=1
@@ -63,7 +65,7 @@ na_fila() {
 	while [ $((SECONDS - inicio)) -lt "$maximo" ]; do
 		for ((n = 1; n <= vagas; n++)); do
 			exec 9>"$dir/metodo-verificar-$n.lock"
-			flock -n 9 && { "$@"; return; }
+			flock -n 9 && { METODO_NA_FILA=1 "$@"; return; }
 			exec 9>&-
 		done
 		sleep "${METODO_FILA_PASSO:-1}"

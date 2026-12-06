@@ -15,6 +15,6 @@ No fluxo normal, entre comandos, a 1.ª linha é fixa e o resto segue o molde:
 - spec escrita: «Spec 031 — maneira de falar: escrita»; PR aberta: «PR #12 — modo seguido: aberta»;
 - US feita: «US2 — perguntas no chat: feita, CI verde»; CI verde ou CI vermelha: «CI verde, à espera do teu merge» / «CI vermelha: <o quê>».
 
-Uma pergunta a ele vai em escolha múltipla, sem parágrafo de enquadramento: o contexto vai na própria pergunta. A lista de perguntas e opções da spec 025, escrita no chat antes do seletor, fica: não é enquadramento. Toda a pergunta a ele, em qualquer passo, vai assim (lista e seletor): uma pergunta solta no fim da resposta, sem seletor, é recusada por um hook (spec 056).
+Uma pergunta a ele vai em escolha múltipla, sem parágrafo de enquadramento: o contexto vai na própria pergunta. A lista de perguntas e opções da spec 025, escrita no chat antes do seletor, fica: não é enquadramento, e vai na vertical, nunca num parágrafo: cada pergunta numa linha, com o número e a pergunta a **negrito** (`**1. …?**`), e cada opção numa linha por baixo (`1a.`, `1b.`), a recomendada marcada. Toda a pergunta a ele, em qualquer passo, vai assim (lista e seletor): uma pergunta solta no fim da resposta, sem seletor, é recusada por um hook (spec 056).
 
 A ordem do `/metodo:fecho` e do `/metodo:pendentes` está nessas skills.

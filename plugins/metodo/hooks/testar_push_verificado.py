@@ -61,8 +61,13 @@ class Repo(unittest.TestCase):
         return subprocess.run(["python3", HOOK], input=json.dumps(entrada), capture_output=True,
                               text=True, env=dict(base, **GIT_ENV, **(env or {})))
 
+    @staticmethod
+    def sem_na_fila():
+        # Sem METODO_NA_FILA herdada (#245): a fila não pode já julgar-se dentro de uma vaga.
+        return {k: v for k, v in os.environ.items() if k != "METODO_NA_FILA"}
+
     def verificar_pela_fila(self, *comando):
-        env = dict(os.environ, **GIT_ENV, METODO_FILA_DIR=self.tmp, METODO_VAGAS="2")
+        env = dict(self.sem_na_fila(), **GIT_ENV, METODO_FILA_DIR=self.tmp, METODO_VAGAS="2")
         return subprocess.run(["bash", FILA, *(comando or ("true",))], cwd=self.repo, env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -261,7 +266,7 @@ class Marcador(Repo):
         self.assertIsNone(self.marcador())
 
     def test_fora_de_um_repo_a_fila_corre_na_mesma(self):
-        env = dict(os.environ, METODO_FILA_DIR=self.tmp, METODO_VAGAS="2", GIT_CEILING_DIRECTORIES=self.tmp)
+        env = dict(self.sem_na_fila(), METODO_FILA_DIR=self.tmp, METODO_VAGAS="2", GIT_CEILING_DIRECTORIES=self.tmp)
         r = subprocess.run(["bash", FILA, "echo", "ok"], cwd=self.tmp, env=env, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"))
 
