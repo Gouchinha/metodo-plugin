@@ -1,6 +1,6 @@
 ---
 name: pendentes
-description: Mostrar, a meio da conversa, o que está pendente — o docs/EM-CURSO.md e as ideias por trabalhar do docs/ideias.md, com pull primeiro e as entradas que parecem já feitas assinaladas. Só lê, não apaga nem commita. Usar quando ele chamar /metodo:pendentes ou perguntar o que está pendente, em curso, ou que ideias há.
+description: Mostrar, a meio da conversa, o que está pendente — o quadro (issues, ou o docs/EM-CURSO.md e o docs/ideias.md), com pull primeiro e as entradas que parecem já feitas assinaladas; com `minha` ou `tua`, só o lado do Claude ou só o dele (spec 058). Só lê, não apaga nem commita. Usar quando ele chamar /metodo:pendentes ou perguntar o que está pendente, em curso, de quem é a vez, ou que ideias há.
 ---
 
 # Pendentes
@@ -8,6 +8,25 @@ description: Mostrar, a meio da conversa, o que está pendente — o docs/EM-CUR
 Retrato do que está por fazer, para ele decidir o que vem a seguir — sem
 fechar a sessão. É a metade "onde é que o projeto está" do `/metodo:fecho`,
 sem a outra metade e sem mexer em nada.
+
+## Só um lado: `minha` ou `tua` (spec 058)
+
+- **Sem argumento**: tudo, como abaixo.
+- **`/metodo:pendentes minha`**: só o que é a vez do Claude; **`/metodo:pendentes
+  tua`**: só o que é a vez dele (decisões, ações, terreno, app). Depois do pull
+  (passo 1), no regime das issues a lista é a do script do plugin, que
+  `/metodo:despachar` também usa (a mesma ordem nos dois):
+
+      python3 <plugin>/despachar.py lista --lado <minha|tua> --repo <dono/repo> --onde <nuvem|servidor>
+
+  (`<plugin>` é a pasta dois níveis acima desta skill; sem `gh` que responda,
+  as issues vêm do MCP para um ficheiro e passa-se `--issues <ficheiro>`.) No
+  regime dos ficheiros, só as secções do `docs/EM-CURSO.md` desse lado (e, em
+  `minha`, as ideias por trabalhar).
+- Mostra-se a lista como o script a agrupa, cada item com o nome e a sessão
+  que o tem (regra «Números no chat»), e o «Parece feito» e o «Estado» como
+  abaixo. Continua a **só ler**.
+- Última linha: «Para os fazer: `/metodo:despachar <lado>`.»
 
 ## 1. Pull primeiro
 

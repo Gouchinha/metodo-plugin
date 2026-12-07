@@ -11,18 +11,35 @@
                      [--espera-entrou "a 030 entrou na main com a PR #120"]
                      [--branch <prefixo>/<tipo>/<resumo>]
 
+    lancar.py prompt --tipo despachar --pendentes "163,153,144" [--item "<citação>"]
+                     --repo … --nome … --modo … --merge … --ronda … --ambiente …
+
     lancar.py fecha --dados <ficheiro.json|->
+
+    lancar.py ordem --dados <ficheiro.json|->
+
+    lancar.py dele --dados <ficheiro.json|-> --ambiente nuvem|servidor [--item-despachar N]
 
     lancar.py muda-lote (--lote B [--branch-lote <branch>] | --sem-lote --merge dele|automatico)
                         --lancador <session_id>
 
-    lancar.py estimativa --tipo pendente|ideia|bug|spec [--us <n>]
+    lancar.py estimativa --tipo pendente|ideia|bug|spec|despachar [--us <n>]
                          [--modo ciclo|seguido] --modelo opus|sonnet|haiku
 
 Imprime o prompt completo. O lançador decide o quê e por que ordem; o que é
 mecânico (a abertura pela citação e pelo nome, a linha das escolhas, a reserva,
 a verificação, a entrega ao lote, o que a sessão nunca faz) sai daqui, sempre
 igual. Não cria sessões: isso continua a ser a ferramenta `create_session`.
+
+`--tipo despachar` (spec 061 US3) monta a sessão «Despachar os teus pendentes»: percorre com ele as issues
+de `--pendentes` (inteiros positivos separados por vírgula, com espaços e `#` opcionais), pela ordem dada, lê
+cada uma, pergunta-lhe o que fazer (spec 025) e fecha, comenta ou passa a `vez:minha` conforme a resposta.
+Não escreve código nem abre PR, por isso não leva reserva, verificação nem entrega, nem entra em lote. O
+item é a lista: `--item` é opcional (sem ele a citação é `Despachar os teus pendentes: #163, #153, #144`).
+Recusa (código 2) sem `--pendentes` ou vazio, um valor que não é inteiro positivo, `--issue`, `--lote` ou
+`--lancador`, e `--pendentes` com outro tipo. O resto da validação (modo, merge, ronda, ambiente, repo,
+nome) vale como nos outros tipos. `estimativa --tipo despachar` é de tamanho pequeno (`custo baixo · tempo curto`,
+com um degrau a mais de custo em Opus).
 
 `fecha` (spec 047) imprime as linhas `Closes`/`Refs` da PR de um lote, uma por linha. O
 JSON é {"<issue>": {"sub_issues": <a saída de gh api repos/<dono>/<repo>/issues/<N>/sub_issues>,
@@ -32,6 +49,26 @@ sem sub-issues), `feitas` é opcional. Para ter a lista toda, mesmo com mais de 
 `Closes #<issue>` se nenhuma sub-issue aberta fica por fazer (também sem sub-issues), senão
 `Refs #<issue> — fica aberta: #a, #b por fazer`. Sub-issue fechada não conta; uma «feita» que não
 é sub-issue da issue é recusada.
+
+`ordem` (spec 061) imprime os `id` da lista do lançador, um por linha, pela ordem em que se propõem.
+O JSON é `[{"id": <texto ou número>, "grupo": "spec"|"minha"|"bug"|"ideia", "criado": "<ISO 8601>",
+"depende": [ids]}]` (`depende` é opcional). Um item nunca vem antes daquele de que depende; uma
+dependência que não está na lista ignora-se (fica para o passo 6 do lançador). Entre os prontos,
+escolhe-se o de menor (grupo, criado, id), com as specs primeiro, depois `minha` e `bug` juntos, depois
+as ideias. Recusa (código 2) um ciclo (diz os ids), um grupo desconhecido, um id repetido, um item sem
+`id` ou `criado` e uma entrada que não seja uma lista.
+
+`dele` (spec 061) imprime o bloco «Os teus pendentes (N)» que fica por baixo da lista do lançador: as
+issues abertas que são a vez dele. O JSON é `[{"number", "title", "created_at", "labels", "depende": [n]}]`
+(`labels` como o GitHub as dá, objetos com `name`, ou só os nomes; `depende` é opcional). Um grupo por vez,
+por esta ordem: `vez:tua` («É a tua vez»), `vez:app`, `vez:terreno` (só se fecham depois de ele testar) e,
+só com `--ambiente nuvem`, `vez:servidor` («não dá daqui»; no servidor já são itens da lista). Uma issue com
+várias destas labels vai para o primeiro grupo; sem nenhuma, ignora-se. Cada issue é uma linha
+`- #163 — título` (nunca no formato `N. «nome» — …` da lista, que o hook `guarda-sim-a-lista.py` reconhece);
+dentro do grupo, as dependências primeiro e depois a mais antiga (usa `ordenar`). Com `--item-despachar N`
+(o número do item «Despachar pendentes» na lista) e issues fora de `vez:servidor`, a última linha propõe
+lançá-lo. Sem issues a mostrar não imprime nada. Recusa (código 2) uma entrada que não é lista, uma issue sem
+`number`, `title` ou `created_at`, um ciclo nas dependências e um `--ambiente` que falte ou não valha.
 
 `muda-lote` (spec 055) imprime a mensagem que o lançador manda por `send_message` a uma sessão já
 lançada que muda de lote. Com `--lote B` a primeira linha é `Passas ao **lote B**.` (a entrega passa
@@ -44,7 +81,7 @@ ele junta; quem vinha de fora de lote fecha a PR sem fundir e desfaz o commit da
 
 `estimativa` imprime numa linha a escala grosseira de um item da lista
 (`custo médio · tempo curto`, sem números; spec 050): o tamanho de base sai do
-tipo (pendente e ideia em ciclo, pequeno; bug e ideia em seguido, médio; spec
+tipo (pendente, despachar e ideia em ciclo, pequeno; bug e ideia em seguido, médio; spec
 pelas US que faltam: 1–2 pequeno, 3–4 médio, 5 ou mais grande); o tempo é o
 tamanho, o custo é o tamanho com um degrau acima em Opus. Aceita nomes
 completos de modelo (`claude-opus-5-5`). Falha se a spec não traz `--us` (>= 1). `--us` só conta na spec e `--modo` só
@@ -62,18 +99,28 @@ spec não diz o caminho e as US, quando o nome não cumpre a spec 041, quando
 Só biblioteca padrão. Testes: scripts/testar_lancar.py.
 """
 import argparse
+import heapq
 import importlib.util
 import os
 import json
 import re
 import sys
 import unicodedata
+from datetime import datetime, timezone
 
-TIPOS = ("ideia", "spec", "bug", "pendente")
+TIPOS = ("ideia", "spec", "bug", "pendente", "despachar")
 MODOS = ("seguido", "ciclo")
 MERGES = {"dele": "dele", "teu": "dele", "automatico": "automático", "automático": "automático"}
 RONDAS = {"nao": "não", "não": "não", "sim": "sim"}
 AMBIENTES = ("nuvem", "servidor")
+GRUPOS_ORDEM = {"spec": 0, "minha": 1, "bug": 1, "ideia": 2}
+# Spec 061 US2: os grupos do bloco «Os teus pendentes», pela ordem em que saem (label, título).
+GRUPOS_DELE = (
+    ("vez:tua", "É a tua vez"),
+    ("vez:app", "À espera de uma versão da app"),
+    ("vez:terreno", "Por testar no terreno — só se fecham depois de testares"),
+    ("vez:servidor", "Passos de servidor — não dá daqui: só num lançador no servidor"),
+)
 
 
 class Erro(Exception):
@@ -103,6 +150,41 @@ def validar_nome(nome):
         raise Erro("o nome não leva emoji (spec 041): o estado é posto à frente pelo hook")
 
 
+def numeros_pendentes(texto):
+    """Os números de `--pendentes` pela ordem dada (spec 061 US3); levanta Erro se algum não é inteiro positivo."""
+    if texto is None:
+        raise Erro('falta --pendentes "163,153,…": o tipo despachar percorre estas issues, pela ordem dada')
+    partes = [p.strip() for p in texto.split(",")]
+    partes = [p for p in partes if p]
+    if not partes:
+        raise Erro('--pendentes está vazio: diz as issues, por exemplo --pendentes "163,153"')
+    numeros = []
+    for p in partes:
+        bruto = p[1:].strip() if p.startswith("#") else p
+        if not re.fullmatch(r"[0-9]+", bruto) or int(bruto) < 1:
+            raise Erro(f"--pendentes: «{p}» não é um número de issue (inteiro positivo)")
+        if int(bruto) in numeros:
+            raise Erro(f"--pendentes: o número {int(bruto)} repete-se; cada issue entra uma só vez")
+        numeros.append(int(bruto))
+    return numeros
+
+
+def validar_despachar(a):
+    numeros_pendentes(a.pendentes)
+    if a.issue is not None:
+        raise Erro("--issue com --tipo despachar: o item é a lista de --pendentes, não uma issue")
+    if a.lote or a.lancador or a.branch_lote:
+        raise Erro("--lote/--lancador com --tipo despachar: esta sessão não escreve código e não entra num lote")
+    que_nao_usa = (
+        ("--spec", a.spec), ("--us", a.us), ("--preview", a.preview), ("--branch", a.branch),
+        ("--migracao", a.migracao), ("--conflito", a.conflito), ("--paralelas", a.paralelas),
+        ("--espera-entrou", a.espera_entrou),
+    )
+    for opcao, valor in que_nao_usa:
+        if valor:
+            raise Erro(f"{opcao} com --tipo despachar: esta sessão só lê e comenta issues, não usa esta opção")
+
+
 def validar(a):
     """Devolve os valores normalizados, ou levanta Erro."""
     em_falta = [f"--{k}" for k in ("modo", "merge", "ronda") if getattr(a, k) is None]
@@ -123,7 +205,11 @@ def validar(a):
         raise Erro(f"--ambiente «{a.ambiente}» não vale. Opções: {' | '.join(AMBIENTES)}")
     if not a.repo or not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo):
         raise Erro("--repo quer <dono>/<repo>")
-    if not a.item or not a.item.strip():
+    if a.tipo == "despachar":
+        validar_despachar(a)
+    elif a.pendentes is not None:
+        raise Erro("--pendentes só vale com --tipo despachar")
+    if a.tipo != "despachar" and (not a.item or not a.item.strip()):
         raise Erro("falta --item: o texto do item, tal como está escrito (a sessão abre por ele, em citação)")
     validar_nome(a.nome)
     if a.numero_spec is not None:
@@ -146,7 +232,10 @@ def validar(a):
 
 
 def citacao(a):
-    texto = a.item.strip()
+    if a.tipo == "despachar" and not (a.item and a.item.strip()):
+        texto = "Despachar os teus pendentes: " + ", ".join(f"#{n}" for n in numeros_pendentes(a.pendentes))
+    else:
+        texto = a.item.strip()
     if a.issue and not texto.startswith(f"#{a.issue}"):
         texto = f"#{a.issue} · {texto}"
     return "\n".join(f"> {linha}" if linha else ">" for linha in texto.splitlines())
@@ -170,6 +259,27 @@ Foi ele que o escolheu, uma vez, no lançador. **Não perguntes o modo, o merge 
 
 
 def por_onde_comecar(a):
+    if a.tipo == "despachar":
+        ordem = ", ".join(f"#{n}" for n in numeros_pendentes(a.pendentes))
+        return (
+            f"Percorres com ele os pendentes dele, um a um, pela ordem dada ({ordem}). Para cada um:\n"
+            "1. Lês o corpo e os comentários da issue (`gh api` REST ou o MCP do GitHub); as respostas dele e as tuas "
+            "estão nos comentários.\n"
+            "2. Dizes numa linha o que ela espera dele.\n"
+            "3. Perguntas como manda a spec 025: a pergunta e as opções escritas no chat, numeradas, uma linha por "
+            "opção, e logo o seletor com as mesmas. As opções são as que se aplicam: **feito** (fechar), **responder** "
+            "(o texto dele), **adiar** (fica como está), **passar ao Claude** (`vez:minha`). Podes agrupar até quatro "
+            "issues numa só chamada do seletor.\n\n"
+            "Aplicas a resposta assim:\n"
+            "- Comentas na issue com a resposta dele, **sempre** com o rodapé do Claude no fim: uma linha `---` e a "
+            "linha `_Generated by [Claude Code](https://claude.ai/code)_`. Sem rodapé, o workflow `pendentes` toma o "
+            "teu comentário por uma resposta dele e muda a vez por engano.\n"
+            "- Feito ou testado: fechas a issue como `completed`.\n"
+            "- A resposta pede trabalho do Claude: tiras a label de vez que lá estava e pões `vez:minha`.\n"
+            "- Adiado: nada muda, nem comentário.\n"
+            "- Numa `vez:terreno` que ele diz que falhou: comentas o que falhou e passas a `vez:minha`.\n"
+            "- Numa `vez:app`: só fechas se ele disser que a versão saiu e está bem."
+        )
     if a.tipo == "ideia":
         if a.modo == "seguido":
             corpo = (
@@ -205,6 +315,15 @@ def por_onde_comecar(a):
 
 
 def onde_trabalha(a):
+    if a.tipo == "despachar":
+        corpo = (
+            "Corres num contentor de nuvem, com um clone fresco do repo. Não mexes no código: não crias branch nem worktree. "
+            "O `gh pr`, o `gh issue` e o `gh project` são recusados aqui: usa `gh api` (REST) ou o MCP do GitHub."
+            if a.ambiente == "nuvem"
+            else "Corres no servidor. Não mexes no código: não crias branch nem worktree. Lês e mudas as issues com o MCP do "
+            "GitHub, `gh api` ou o `gh`."
+        )
+        return corpo
     if a.ambiente == "nuvem":
         corpo = (
             "Corres num contentor de nuvem, com um clone fresco do repo, numa branch tua. Não há previews no contentor "
@@ -337,6 +456,153 @@ def ler_dados(caminho):
         raise Erro(f"JSON inválido em {'stdin' if caminho == '-' else caminho}: {e}")
 
 
+def _tem_de_ser_lista(valor, quem):
+    """`depende` ausente (ou null) é lista vazia; qualquer coisa que não seja lista é recusada."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        raise Erro(f"{quem}: `depende` tem de ser uma lista, não {valor!r}")
+    return valor
+
+
+def _quando(valor, id):
+    try:
+        d = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        raise Erro(f"«criado» inválido no item {id}: {valor!r} (esperava ISO 8601)")
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def ordenar(itens):
+    """Spec 061: os `id` da lista pela ordem em que se propõem (Kahn com heap).
+
+    Um item nunca vem antes de um de que depende (se esse estiver na lista); entre os
+    prontos sai sempre o de menor (rank do grupo, criado, id; o id conta como número
+    quando é só dígitos). Uma auto-dependência conta como ciclo.
+    """
+    if not isinstance(itens, list):
+        raise Erro("a lista de itens tem de ser uma lista JSON")
+    chaves, depende = {}, {}
+    for item in itens:
+        if not isinstance(item, dict) or "id" not in item:
+            raise Erro(f"item sem «id»: {item!r}")
+        id = str(item["id"])
+        if id in chaves:
+            raise Erro(f"id repetido: {id}")
+        grupo = item.get("grupo")
+        if grupo not in GRUPOS_ORDEM:
+            raise Erro(f"grupo desconhecido no item {id}: {grupo!r} (as opções são {', '.join(GRUPOS_ORDEM)})")
+        if "criado" not in item:
+            raise Erro(f"item {id} sem «criado»")
+        desempate = (0, int(id)) if re.fullmatch(r"[0-9]+", id) else (1, id)
+        chaves[id] = (GRUPOS_ORDEM[grupo], _quando(item["criado"], id), desempate, id)
+        depende[id] = _tem_de_ser_lista(item.get("depende"), f"item {id}")
+    # `de` é o conjunto dos itens de que cada um depende e que estão na lista.
+    de = {i: {str(d) for d in deps if str(d) in chaves} for i, deps in depende.items()}
+    depois = {i: [] for i in chaves}
+    for i, ds in de.items():
+        for d in ds:
+            depois[d].append(i)
+    pendentes = {i: len(ds) for i, ds in de.items()}
+    prontos = [chaves[i] for i, n in pendentes.items() if n == 0]
+    heapq.heapify(prontos)
+    saida = []
+    while prontos:
+        id = heapq.heappop(prontos)[3]
+        saida.append(id)
+        for outro in depois[id]:
+            pendentes[outro] -= 1
+            if pendentes[outro] == 0:
+                heapq.heappush(prontos, chaves[outro])
+    if len(saida) < len(chaves):
+        # Os que ficaram são os do ciclo e os que dependem dele; tira os que nada mais espera.
+        presos = {i for i in chaves if i not in set(saida)}
+        while True:
+            soltos = {i for i in presos if not any(o in presos and o != i for o in depois[i])
+                      and i not in de[i]}
+            if not soltos:
+                break
+            presos -= soltos
+        nomes = sorted(presos, key=lambda i: chaves[i])
+        raise Erro(f"itens bloqueados por um ciclo nas dependências: {', '.join(nomes)}")
+    return saida
+
+
+def _nomes_das_labels(labels, numero):
+    if labels is None:
+        return []
+    if not isinstance(labels, list):
+        raise Erro(f"issue #{numero}: `labels` tem de ser uma lista")
+    nomes = []
+    for l in labels:
+        nome = l.get("name") if isinstance(l, dict) else l
+        if not isinstance(nome, str):
+            raise Erro(f"issue #{numero}: uma label não é um nome nem um objeto com `name`: {l!r}")
+        nomes.append(nome)
+    return nomes
+
+
+def _numeros_de_depende(valor, numero):
+    """`depende` de uma issue: cada entrada vira o número (int, «2» ou «#2»); outra coisa é recusada."""
+    numeros = []
+    for d in _tem_de_ser_lista(valor, f"issue #{numero}"):
+        if isinstance(d, int) and not isinstance(d, bool):
+            numeros.append(d)
+            continue
+        bruto = d.strip().lstrip("#").strip() if isinstance(d, str) else None
+        if bruto is None or not re.fullmatch(r"[0-9]+", bruto):
+            raise Erro(f"issue #{numero}: `depende` tem uma entrada que não é um número de issue: {d!r}")
+        numeros.append(int(bruto))
+    return numeros
+
+
+def bloco_dele(issues, ambiente, item_despachar=None):
+    """Spec 061 US2: o bloco «Os teus pendentes (N)» por baixo da lista do lançador ("" se não há nada)."""
+    if ambiente not in AMBIENTES:
+        raise Erro(f"--ambiente «{ambiente}» não vale. Opções: {' | '.join(AMBIENTES)}")
+    if not isinstance(issues, list):
+        raise Erro("as issues têm de ser uma lista JSON")
+    vistas = [l for l, _ in GRUPOS_DELE if l != "vez:servidor" or ambiente == "nuvem"]
+    grupos = {l: {} for l in vistas}
+    for i in issues:
+        if not isinstance(i, dict):
+            raise Erro(f"issue que não é um objeto: {i!r}")
+        numero = i.get("number")
+        if isinstance(numero, bool) or not isinstance(numero, int):
+            raise Erro(f"issue sem `number` inteiro: {i!r}")
+        titulo = i.get("title")
+        if not isinstance(titulo, str) or not titulo.strip():
+            raise Erro(f"issue #{numero} sem `title`")
+        nomes = _nomes_das_labels(i.get("labels"), numero)
+        label = next((l for l, _ in GRUPOS_DELE if l in nomes), None)
+        if label not in grupos:
+            continue  # sem label de vez, ou vez:servidor no servidor
+        if "created_at" not in i:
+            raise Erro(f"issue #{numero} sem `created_at`")
+        if any(numero in g for g in grupos.values()):
+            raise Erro(f"issue repetida: #{numero}")
+        grupos[label][numero] = i
+    total = sum(len(g) for g in grupos.values())
+    if not total:
+        return ""
+    partes = [f"Os teus pendentes ({total}):"]
+    titulos = dict(GRUPOS_DELE)
+    for label in vistas:
+        g = grupos[label]
+        if not g:
+            continue
+        itens = [
+            {"id": n, "grupo": "minha", "criado": i["created_at"],
+             "depende": [d for d in _numeros_de_depende(i.get("depende"), n) if d in g]}
+            for n, i in g.items()
+        ]
+        linhas = [f"- #{n} — {g[int(n)]['title'].strip()}" for n in ordenar(itens)]
+        partes.append("\n".join([f"{titulos[label]}:", *linhas]))
+    if item_despachar is not None and any(grupos[l] for l in vistas if l != "vez:servidor"):
+        partes.append(f"Para os despachar comigo, lança o {item_despachar} («Despachar pendentes»).")
+    return "\n\n".join(partes) + "\n"
+
+
 def verificacao(a):
     if a.ambiente == "servidor":
         return (
@@ -406,6 +672,14 @@ def entrega(a, merge):
     return base.rstrip()
 
 
+def fim(a):
+    return (
+        "Acabas com uma linha por issue a dizer o que lhe aconteceu (por exemplo `#163 — fechada: testado no terreno`, "
+        "`#153 — passada a vez:minha: pede o fix do login`), e depois as que ficaram por despachar. Se ele não responder a "
+        "alguma, fica como está. Não te arquivas sozinho."
+    )
+
+
 def nunca(a):
     itens = [
         "perguntar o modo, o merge ou a ronda (já estão decididos, acima);",
@@ -415,6 +689,8 @@ def nunca(a):
         "contornar um guarda (`--no-verify`, desligar um teste) para destrancar o trabalho;",
         "responder noutra língua: tudo em português de Portugal.",
     ]
+    if a.tipo == "despachar":
+        itens.insert(-1, "escrever código, fazer commits ou abrir PR (lês issues, perguntas e comentas);")
     return "## O que nunca fazes\n\n" + "\n".join(f"- {i}" for i in itens)
 
 
@@ -427,6 +703,9 @@ def montar(a):
         "## Por onde começar\n\n" + por_onde_comecar(a),
         "## Onde trabalhas\n\n" + onde_trabalha(a),
     ]
+    if a.tipo == "despachar":
+        blocos += ["## O fim\n\n" + fim(a), nunca(a)]
+        return "\n\n".join(blocos) + "\n"
     if a.espera_entrou:
         blocos.append("## A dependência já entrou\n\nO que este item esperava já está na `main`: " + a.espera_entrou.rstrip(".") + ".")
     blocos += [
@@ -495,7 +774,7 @@ def estimativa(a):
         grau = 0 if a.modo == "ciclo" else 1
     elif a.tipo == "bug":
         grau = 1
-    else:
+    else:  # pendente e despachar
         grau = 0
     custo = min(grau + (1 if modelo_de(a.modelo) == "opus" else 0), 2)
     return f"custo {ESCALA_CUSTO[custo]} · tempo {ESCALA_TEMPO[grau]}\n"
@@ -536,8 +815,15 @@ def parser():
     s.add_argument("--preview", action="store_true")
     s.add_argument("--espera-entrou", dest="espera_entrou")
     s.add_argument("--branch")
+    s.add_argument("--pendentes")
     f = sub.add_parser("fecha", help="as linhas Closes/Refs da PR de um lote (spec 047)")
     f.add_argument("--dados", required=True, help="ficheiro JSON (ou - para stdin)")
+    o = sub.add_parser("ordem", help="a ordem da lista do lançador (spec 061)")
+    o.add_argument("--dados", required=True, help="ficheiro JSON (ou - para stdin)")
+    d = sub.add_parser("dele", help="os pendentes dele, por baixo da lista do lançador (spec 061)")
+    d.add_argument("--dados", required=True, help="ficheiro JSON (ou - para stdin)")
+    d.add_argument("--ambiente")
+    d.add_argument("--item-despachar", dest="item_despachar", type=int)
     m = sub.add_parser("muda-lote", help="a mensagem de quem muda de lote ou sai dele (spec 055)")
     m.add_argument("--lote")
     m.add_argument("--sem-lote", dest="sem_lote", action="store_true")
@@ -557,6 +843,12 @@ def main(argv):
     try:
         if a.cmd == "fecha":
             sys.stdout.write("".join(l + "\n" for l in linhas_fecha(ler_dados(a.dados))))
+        elif a.cmd == "ordem":
+            sys.stdout.write("".join(i + "\n" for i in ordenar(ler_dados(a.dados))))
+        elif a.cmd == "dele":
+            if a.ambiente is None:
+                raise Erro("falta --ambiente nuvem|servidor")
+            sys.stdout.write(bloco_dele(ler_dados(a.dados), a.ambiente, a.item_despachar))
         elif a.cmd == "muda-lote":
             sys.stdout.write(muda_lote(a))
         elif a.cmd == "estimativa":

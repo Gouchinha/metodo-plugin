@@ -125,6 +125,7 @@ import concurrent.futures
 import contextlib
 import fcntl
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -246,42 +247,9 @@ def modo_no_transcript(transcript, prompt):
     """042 US3.7: «seguido», «ciclo» ou None. Pela ordem do transcript, a última palavra manda: uma
     linha «Modo: …» (mensagens dele e texto visível do Claude), a resposta do AskUserQuestion com o
     rótulo «[seguido]»/«[ciclo]» e o `--sessao modo=…` que o `escolhas.py guardar … --so-sessao`
-    imprime (tool_result de um Bash cujo comando é esse `escolhas.py guardar`); o prompt de agora é o mais recente."""
-    ultimo = None
-    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-        seletores, bashes = set(), set()
-        try:
-            with open(transcript, encoding="utf-8", errors="replace") as f:
-                for linha in f:
-                    try:
-                        d = json.loads(linha)
-                    except ValueError:
-                        continue
-                    if mensagem_humana(d):
-                        txt = texto_humano(d)
-                    elif d.get("type") == "assistant":
-                        seletores |= {b.get("id") for b in blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
-                        bashes |= {b.get("id") for b in blocos(d, "tool_use")
-                                   if b.get("name") == "Bash" and COMANDO_GUARDAR.search((b.get("input") or {}).get("command") or "")}
-                        txt = "\n".join(b.get("text") or "" for b in blocos(d, "text"))
-                    elif d.get("type") == "user":
-                        for b in blocos(d, "tool_result"):
-                            if b.get("is_error"):
-                                continue
-                            res = texto_resultado(b)
-                            if b.get("tool_use_id") in seletores:
-                                for m in MODO_NO_ROTULO.finditer(res):
-                                    ultimo = m.group(1).lower()
-                            elif b.get("tool_use_id") in bashes:
-                                for m in MODO_DA_SESSAO.finditer(res):
-                                    ultimo = m.group(1)
-                        continue
-                    else:
-                        continue
-                    for m in MODO_NO_TEXTO.finditer(txt):
-                        ultimo = m.group(1).lower()
-        except OSError:
-            pass
+    imprime (tool_result de um Bash cujo comando é esse `escolhas.py guardar`); o prompt de agora é o
+    mais recente. `transcript` é o caminho ou o Historico já lido (060)."""
+    ultimo = _historico(transcript, prompt).modo
     for m in MODO_NO_TEXTO.finditer(prompt or ""):
         ultimo = m.group(1).lower()
     return ultimo
@@ -326,6 +294,12 @@ def segmentos(comando, cwd):
             pasta = destino if os.path.isdir(destino) else pasta
         elif palavras:
             yield palavras, pasta
+
+
+def e_gh_pr_merge(palavras):
+    """060: o segmento é um `gh pr merge …` (o que o pr_fundida pode não conseguir resolver: o GitHub pode
+    não responder). O `gh api … /merge` traz o URL no próprio comando, por isso nunca fica por resolver."""
+    return any(palavras[k:k + 3] == ["gh", "pr", "merge"] for k in range(len(palavras) - 2))
 
 
 def pr_fundida(palavras, pasta, resolvidos):
@@ -391,14 +365,20 @@ def urls_da_criacao(saida):
     return {m.group(1)} if m else {u.group(0) for u in URL_PR.finditer(saida)}
 
 
-def prs_da_chamada(nome, entrada, resultado, cwd, resolvidos):
-    """Os URLs das PRs que uma chamada a ferramenta abriu ou fundiu."""
+def prs_da_chamada(nome, entrada, resultado, cwd, resolvidos, por_resolver=None):
+    """Os URLs das PRs que uma chamada a ferramenta abriu ou fundiu. Com a lista `por_resolver` (060),
+    nela se põe o segmento `gh pr merge` cuja PR não se conseguiu resolver (tenta-se noutro evento)."""
     entrada = entrada or {}
     if nome == "Bash":
         comando = entrada.get("command") or ""
         if cria_pr(comando, cwd):
             return urls_da_criacao(resultado)
-        urls = {pr_fundida(palavras, pasta, resolvidos) for palavras, pasta in segmentos(comando, cwd)}
+        urls = set()
+        for palavras, pasta in segmentos(comando, cwd):
+            url = pr_fundida(palavras, pasta, resolvidos)
+            urls.add(url)
+            if url is None and por_resolver is not None and e_gh_pr_merge(palavras):
+                por_resolver.append(palavras)
         return urls - {None}
     if nome.endswith(("create_pull_request", "merge_pull_request")):
         urls = {m.group(0) for m in URL_PR.finditer(texto(resultado))}
@@ -463,45 +443,254 @@ def evento_fase(nome, entrada, lancador=None, fase_atual=None):
     return SEM_MUDANCA
 
 
+AUTO = object()  # sentinela: o lançador sai da primeira mensagem dele (ou do prompt, se ainda não há nenhuma)
+
+
+def lancador_da_mensagem(primeira):
+    """053: o id do lançador quando a primeira mensagem é a de uma sessão de lote (a linha do nome e
+    o texto do lancar.py); senão None."""
+    m = LOTE_NO_PROMPT.search(primeira)
+    return m.group(2) if m and NOME_LANCADA.search(primeira) else None
+
+
+CAMPOS_DA_PR = ("owner", "repo", "pull_number", "pullNumber")
+
+
+def entrada_da_chamada(nome, entrada):
+    """060: o que se guarda de uma chamada à espera do resultado: só o que o `prs_da_chamada` lê (o
+    comando de um Bash; o dono, o repo e o número de uma PR do MCP); as outras chamadas não entram (None),
+    para o estado não crescer com o conteúdo de um Write interrompido."""
+    if not isinstance(entrada, dict):
+        return {} if nome == "Bash" or nome.endswith(("create_pull_request", "merge_pull_request")) else None
+    if nome == "Bash":
+        return {"command": entrada.get("command")}
+    if nome.endswith(("create_pull_request", "merge_pull_request")):
+        return {k: entrada[k] for k in CAMPOS_DA_PR if k in entrada}
+    return None
+
+
+class Historico:
+    """060: tudo o que uma só passagem ao transcript apura, linha a linha (`alimentar`): as duas primeiras
+    mensagens dele; as PRs, a fase e a entrega; o modo; a letra do lote vinda das mensagens dele; e se o
+    `--lancador` já correu. O que depende do prompt de agora (o lançador antes de haver mensagens dele, o
+    modo e a letra mais recentes) aplica-se por cima, em cada função. Só guarda tipos de JSON (e conjuntos),
+    para o estado poder ser guardado e continuado com linhas novas (US2).
+    `cwd` None: não se apuram PRs nem fase (quem só quer o modo ou o lançador)."""
+
+    def __init__(self, cwd=None, resolvidos=None, prompt="", lancador=AUTO):
+        self.cwd, self.resolvidos = cwd, {} if resolvidos is None else resolvidos
+        self.lido, self.ilegivel = False, False
+        self.humanas, self.primeira = 0, None  # quantas mensagens dele até 2, e o texto da 1.ª
+        self.fixo = lancador is not AUTO
+        self.lancador = lancador if self.fixo else lancador_da_mensagem(prompt or "")
+        self.chamadas, self.prs, self.fase, self.entregou = {}, set(), "", False
+        self.seletores, self.bashes, self.modo = set(), set(), None
+        self.letra_mudada = None  # a última «Passas ao lote Y» («Y») ou «Sais do lote» («») nas mensagens dele
+        self.lancador_corrido = False
+        self.por_tentar = False  # um `gh pr merge` cuja PR não se resolveu: o estado guardado não se aproveita
+
+    CAMPOS = (("humanas", int), ("primeira", (str, type(None))), ("lancador", (str, type(None))),
+              ("fase", str), ("entregou", bool), ("modo", (str, type(None))),
+              ("letra_mudada", (str, type(None))), ("lancador_corrido", bool), ("por_tentar", bool))
+
+    def serializar(self):
+        """O estado da passagem, só com tipos de JSON (os conjuntos viram listas, as chamadas pares)."""
+        estado = {c: getattr(self, c) for c, _ in self.CAMPOS}
+        estado.update(prs=sorted(self.prs), seletores=sorted(self.seletores, key=str), bashes=sorted(self.bashes, key=str),
+                      chamadas=[[i, nome, entrada] for i, (nome, entrada) in self.chamadas.items()])
+        return estado
+
+    @classmethod
+    def restaurar(cls, estado, cwd, resolvidos, prompt=""):
+        """O Historico de um `serializar()`; ValueError se o estado não tiver a forma esperada. Sem mensagens dele
+        ainda, o lançador recalcula-se do prompt de agora."""
+        if not isinstance(estado, dict):
+            raise ValueError("estado")
+        h = cls(cwd, resolvidos, prompt)
+        for campo, tipos in cls.CAMPOS:
+            valor = estado[campo]
+            if not isinstance(valor, tipos) or (isinstance(valor, bool) and tipos is int):
+                raise ValueError(campo)
+            setattr(h, campo, valor)
+        for campo in ("prs", "seletores", "bashes", "chamadas"):
+            if not isinstance(estado[campo], list):
+                raise ValueError(campo)
+        h.prs = {u for u in estado["prs"] if isinstance(u, str)}
+        h.seletores, h.bashes = set(estado["seletores"]), set(estado["bashes"])
+        if any(not (isinstance(c, list) and len(c) == 3 and isinstance(c[1], str)) for c in estado["chamadas"]):
+            raise ValueError("chamadas")
+        h.chamadas = {c[0]: (c[1], c[2]) for c in estado["chamadas"]}
+        if h.humanas == 0:
+            h.lancador = lancador_da_mensagem(prompt or "")
+        return h
+
+    def alimentar(self, linha):
+        try:
+            d = json.loads(linha)
+        except ValueError:
+            return
+        if not isinstance(d, dict):
+            return
+        self._interpretar(d)
+        for b in blocos(d, "tool_result"):  # a chamada com resultado já não faz falta (o estado não cresce sem fim)
+            i = b.get("tool_use_id")
+            self.chamadas.pop(i, None)
+            self.seletores.discard(i)
+            self.bashes.discard(i)
+
+    def _interpretar(self, d):
+        tipo, humana, texto_modo = d.get("type"), mensagem_humana(d), None
+        if humana:
+            txt = texto_humano(d)
+            if self.humanas < 2:
+                self.humanas += 1
+                if self.humanas == 1:
+                    self.primeira = txt
+                    if not self.fixo:
+                        self.lancador = lancador_da_mensagem(txt)
+            for m in LOTE_MUDADO.finditer(txt):
+                self.letra_mudada = m.group(1) or ""
+            texto_modo = txt
+        elif tipo == "assistant":
+            usos = blocos(d, "tool_use")
+            self.seletores |= {b.get("id") for b in usos if b.get("name") == "AskUserQuestion"}
+            self.bashes |= {b.get("id") for b in usos
+                            if b.get("name") == "Bash" and COMANDO_GUARDAR.search((b.get("input") or {}).get("command") or "")}
+            texto_modo = "\n".join(b.get("text") or "" for b in blocos(d, "text"))
+        elif tipo == "user":
+            for b in blocos(d, "tool_result"):
+                if b.get("is_error"):
+                    continue
+                res = texto_resultado(b)
+                if b.get("tool_use_id") in self.seletores:
+                    for m in MODO_NO_ROTULO.finditer(res):
+                        self.modo = m.group(1).lower()
+                elif b.get("tool_use_id") in self.bashes:
+                    for m in MODO_DA_SESSAO.finditer(res):
+                        self.modo = m.group(1)
+        if texto_modo is not None:
+            for m in MODO_NO_TEXTO.finditer(texto_modo):
+                self.modo = m.group(1).lower()
+        if not self.lancador_corrido:
+            for b in blocos(d, "tool_use"):
+                if b.get("name") == "Bash" and isinstance(b.get("input"), dict):
+                    comando = b["input"].get("command") or ""
+                    if "--lancador" in comando and any(LANCADOR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
+                        self.lancador_corrido = True
+        if self.cwd is None:
+            return
+        if humana:
+            m = COMANDO_MAO.search(txt)
+            if m:
+                nova = fase_por_skill(m.group(1))
+                if nova is not SEM_MUDANCA:
+                    self.fase = nova
+            return
+        c = conteudo(d)
+        if not isinstance(c, list):
+            return
+        for b in c:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                nome_f, entrada_f = b.get("name") or "", b.get("input")
+                guardar = entrada_da_chamada(nome_f, entrada_f)
+                if guardar is not None:
+                    self.chamadas[b.get("id")] = (nome_f, guardar)
+                nova = evento_fase(nome_f, entrada_f, self.lancador, self.fase)
+                if nova is not SEM_MUDANCA:
+                    self.fase = nova
+                self.entregou = self.entregou or nova == FASE_ENTREGUE
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in self.chamadas:
+                # mesmo com erro: o "already exists" do gh pr create traz o URL da PR
+                nome_f, entrada_f = self.chamadas[b["tool_use_id"]]
+                falhas = []
+                urls = prs_da_chamada(nome_f, entrada_f, b.get("content"), self.cwd, self.resolvidos, falhas)
+                if falhas:
+                    self.por_tentar = True
+                if urls:
+                    self.fase = ""  # abrir ou fundir uma PR acaba a fase
+                self.prs |= urls
+
+
+def ler_transcript(caminho, cwd=None, resolvidos=None, prompt="", lancador=AUTO):
+    """060: abre o transcript uma vez e interpreta cada linha uma vez (ver Historico). `prompt` só serve
+    para o lançador, enquanto o transcript não tem mensagens dele. Sem ficheiro, devolve um Historico vazio
+    (`lido` falso); se não se conseguir abrir, `ilegivel`."""
+    h = Historico(cwd, resolvidos, prompt, lancador)
+    if caminho.endswith(".jsonl") and os.path.isfile(caminho):
+        try:
+            with open(caminho, encoding="utf-8", errors="replace") as f:
+                h.lido = True
+                for linha in f:
+                    h.alimentar(linha)
+        except OSError:
+            h.ilegivel = True
+    return h
+
+
+TAMANHO_IMPRESSAO = 4096
+
+
+def impressao_de(f, offset):
+    """O resumo (sha1) dos primeiros e dos últimos até 4096 bytes antes do offset: apanha um histórico
+    reescrito, no princípio ou no fim."""
+    f.seek(0)
+    primeiros = hashlib.sha1(f.read(min(TAMANHO_IMPRESSAO, offset))).hexdigest()
+    inicio = max(0, offset - TAMANHO_IMPRESSAO)
+    f.seek(inicio)
+    return primeiros + hashlib.sha1(f.read(offset - inicio)).hexdigest()
+
+
+def ler_transcript_a_partir_de(caminho, cwd, resolvidos, prompt, anterior):
+    """060 US2: como ler_transcript, mas continua do que `anterior` guardou (o `estado` de uma leitura
+    anterior) se for o mesmo ficheiro e a mesma pasta, o ficheiro não encolheu e a impressão dos últimos
+    bytes lidos bate; senão lê tudo desde o início. Só interpreta linhas completas (com `\n`): uma linha a
+    meio de ser escrita espera pelo evento seguinte. Devolve (Historico, estado a guardar ou None)."""
+    h = Historico(cwd, resolvidos, prompt)
+    if not (caminho.endswith(".jsonl") and os.path.isfile(caminho)):
+        return h, None
+    try:
+        with open(caminho, "rb") as f:
+            offset = 0
+            try:
+                if (isinstance(anterior, dict) and anterior["caminho"] == caminho and anterior["cwd"] == cwd
+                        and type(anterior["offset"]) is int and 0 <= anterior["offset"] <= os.fstat(f.fileno()).st_size
+                        and impressao_de(f, anterior["offset"]) == anterior["impressao"]):
+                    h = Historico.restaurar(anterior["historico"], cwd, resolvidos, prompt)
+                    offset = anterior["offset"]
+                    if h.por_tentar:  # um merge que o GitHub não resolveu: relê-se tudo, como sem estado
+                        h, offset = Historico(cwd, resolvidos, prompt), 0
+            except (KeyError, ValueError, TypeError, AttributeError):
+                h, offset = Historico(cwd, resolvidos, prompt), 0  # não serve: tudo desde o início
+            h.lido = True
+            f.seek(offset)
+            for linha in f:
+                if not linha.endswith(b"\n"):
+                    break
+                offset += len(linha)
+                h.alimentar(linha.decode("utf-8", errors="replace"))
+            estado = {"caminho": caminho, "cwd": cwd, "offset": offset, "impressao": impressao_de(f, offset),
+                      "historico": h.serializar()}
+    except OSError:
+        h.ilegivel = True
+        return h, None
+    return h, estado
+
+
+def _historico(transcript, prompt=""):
+    """O Historico já lido, ou (quem ainda passa o caminho) uma leitura só do modo e do lançador."""
+    return ler_transcript(transcript, prompt=prompt) if isinstance(transcript, str) else transcript
+
+
 def varrer_transcript(caminho, cwd, resolvidos, lancador=None):
     """(urls das PRs, fase final, se houve entrega), do transcript todo, por ordem — o último evento
     ganha. `lancador` é o id do lançador numa sessão de lote (053), None fora dela; a entrega é um
     `send_message` para ele."""
-    chamadas, prs, fase, entregou = {}, set(), "", False
-    with open(caminho, encoding="utf-8", errors="replace") as f:
-        for l in f:
-            try:
-                d = json.loads(l)
-            except ValueError:
-                continue
-            if mensagem_humana(d):
-                m = COMANDO_MAO.search(texto_humano(d))
-                if m:
-                    nova = fase_por_skill(m.group(1))
-                    if nova is not SEM_MUDANCA:
-                        fase = nova
-                continue
-            c = conteudo(d)
-            if not isinstance(c, list):
-                continue
-            for b in c:
-                if not isinstance(b, dict):
-                    continue
-                if b.get("type") == "tool_use":
-                    nome_f, entrada_f = b.get("name") or "", b.get("input")
-                    chamadas[b.get("id")] = (nome_f, entrada_f)
-                    nova = evento_fase(nome_f, entrada_f, lancador, fase)
-                    if nova is not SEM_MUDANCA:
-                        fase = nova
-                    entregou = entregou or nova == FASE_ENTREGUE
-                elif b.get("type") == "tool_result" and b.get("tool_use_id") in chamadas:
-                    # mesmo com erro: o "already exists" do gh pr create traz o URL da PR
-                    nome_f, entrada_f = chamadas[b["tool_use_id"]]
-                    urls = prs_da_chamada(nome_f, entrada_f, b.get("content"), cwd, resolvidos)
-                    if urls:
-                        fase = ""  # abrir ou fundir uma PR acaba a fase
-                    prs |= urls
-    return prs, fase, entregou
+    h = ler_transcript(caminho, cwd, resolvidos, lancador=lancador)
+    if h.ilegivel:
+        raise OSError(caminho)
+    return h.prs, h.fase, h.entregou
 
 
 def ha_para_testar(corpo):
@@ -604,8 +793,7 @@ def lote_da_sessao(transcript, prompt):
         primeira, _ = primeira_mensagem(transcript, prompt)
     except OSError:
         return None
-    m = LOTE_NO_PROMPT.search(primeira)
-    return m.group(2) if m and NOME_LANCADA.search(primeira) else None
+    return lancador_da_mensagem(primeira)
 
 
 def pr_do_lote(pasta):
@@ -741,34 +929,27 @@ def sessoes_vivas():
 def primeira_mensagem(transcript, prompt):
     """(texto da primeira mensagem dele, é a mensagem de agora?).
     O prompt de agora pode ainda não estar no transcript: conta como primeira se não houver
-    nenhuma antes, ou se a única que lá está for ele."""
-    humanas = []
-    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-        with open(transcript, encoding="utf-8", errors="replace") as f:
-            for linha in f:
-                try:
-                    d = json.loads(linha)
-                except ValueError:
-                    continue
-                if mensagem_humana(d):
-                    humanas.append(texto_humano(d))
-                    if len(humanas) > 1:
-                        break
-    if not humanas:
+    nenhuma antes, ou se a única que lá está for ele. `transcript` é o Historico já lido (060)
+    ou o caminho; um transcript que não se conseguiu abrir dá OSError."""
+    h = _historico(transcript, prompt)
+    if h.ilegivel:
+        raise OSError("transcript ilegível")
+    if h.primeira is None:
         return prompt or "", True
-    return humanas[0], len(humanas) == 1 and humanas[0].split() == (prompt or "").split()
+    return h.primeira, h.humanas == 1 and h.primeira.split() == (prompt or "").split()
 
 
 def simbolo_do_modo(transcript, prompt):
     """051: «⏩» (seguido) ou «⏸» (ciclo) numa sessão lançada para uma ideia (a primeira mensagem
     tem a linha do nome e a linha «Começa por `/metodo:ideia`»); vazio nas outras sessões."""
+    h = _historico(transcript, prompt)
     try:
-        primeira, _ = primeira_mensagem(transcript, prompt)
+        primeira, _ = primeira_mensagem(h, prompt)
     except OSError:
         return ""
     if not (NOME_LANCADA.search(primeira) and IDEIA_LANCADA.search(primeira)):
         return ""
-    return SIMBOLOS_DO_MODO.get(modo_no_transcript(transcript, prompt), "")
+    return SIMBOLOS_DO_MODO.get(modo_no_transcript(h, prompt), "")
 
 
 def letra_do_lote(transcript, prompt):
@@ -777,31 +958,19 @@ def letra_do_lote(transcript, prompt):
     mensagem; depois, em cada mensagem dele e no prompt de agora (o mais recente), a última linha
     «Passas ao **lote Y**» (letra nova) ou «Sais do lote» (sem letra) manda. O texto do Claude e os
     resultados das ferramentas não contam."""
+    h = _historico(transcript, prompt)
     try:
-        primeira, _ = primeira_mensagem(transcript, prompt)
+        primeira, _ = primeira_mensagem(h, prompt)
     except OSError:
         return ""
     if not NOME_LANCADA.search(primeira):
         return ""
     m = LETRA_NO_PROMPT.search(primeira)
     letra = m.group(1) if m else ""
-    mensagens = []
-    if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-        try:
-            with open(transcript, encoding="utf-8", errors="replace") as f:
-                for linha in f:
-                    try:
-                        d = json.loads(linha)
-                    except ValueError:
-                        continue
-                    if mensagem_humana(d):
-                        mensagens.append(texto_humano(d))
-        except OSError:
-            pass
-    mensagens.append(prompt or "")
-    for txt in mensagens:
-        for m in LOTE_MUDADO.finditer(txt):
-            letra = m.group(1) or ""
+    if h.letra_mudada is not None:
+        letra = h.letra_mudada
+    for m in LOTE_MUDADO.finditer(prompt or ""):
+        letra = m.group(1) or ""
     return letra
 
 
@@ -907,25 +1076,10 @@ def pedido_lancador_sem_nome():
     )
 
 
-def lancador_no_transcript(caminho):
+def lancador_no_transcript(transcript):
     """057: o transcript tem um Bash com o `--lancador` corrido (a invocação sozinha num segmento):
-    a prova de que a sessão é um lançador, que atravessa os contentores."""
-    try:
-        with open(caminho, encoding="utf-8", errors="replace") as f:
-            for l in f:
-                try:
-                    d = json.loads(l)
-                except ValueError:
-                    continue
-                for b in blocos(d, "tool_use"):
-                    if b.get("name") != "Bash" or not isinstance(b.get("input"), dict):
-                        continue
-                    comando = b["input"].get("command") or ""
-                    if any(LANCADOR_DECLARADO.match(seg) for seg in SEPARADORES.split(comando)):
-                        return True
-    except OSError:
-        pass
-    return False
+    a prova de que a sessão é um lançador, que atravessa os contentores. Do Historico já lido (060)."""
+    return _historico(transcript).lancador_corrido
 
 
 def relevante_para_post_tool_use(nome, entrada, cwd):
@@ -1032,11 +1186,14 @@ def tratar_estado(evento, entrada):
             novas_viva = prs_da_chamada(nome_f, entrada_f, resultado_f, cwd, resolvidos)
 
         transcript = entrada.get("transcript_path") or ""
-        urls_transcript, fase, entregou = set(), "", False
-        lancador = None
-        if transcript.endswith(".jsonl") and os.path.isfile(transcript):
-            lancador = lote_da_sessao(transcript, entrada.get("prompt") or "")
-            urls_transcript, fase, entregou = varrer_transcript(transcript, cwd, resolvidos, lancador)
+        prompt = entrada.get("prompt") or ""
+        # 060: o transcript abre-se uma só vez por evento; tudo o resto trabalha sobre este resultado
+        # 060 US2: e só das linhas novas, se o estado guardado for deste histórico
+        historico, a_guardar = ler_transcript_a_partir_de(transcript, cwd, resolvidos, prompt, guardado.get("transcript"))
+        if historico.ilegivel:
+            return  # não se leu: nem o título nem o estado guardado se tocam (como antes de haver leitura única)
+        urls_transcript, fase, entregou = historico.prs, historico.fase, historico.entregou
+        lancador = historico.lancador if historico.lido else None
 
         if evento == "PostToolUse":
             # a própria chamada pode ainda não estar no transcript: é o último evento
@@ -1066,7 +1223,7 @@ def tratar_estado(evento, entrada):
 
         lancada = None
         if evento == "UserPromptSubmit":
-            lancada = tornar_lancada(sess, transcript, entrada.get("prompt") or "")
+            lancada = tornar_lancada(sess, historico, prompt)
         r = reserva_ou_guardada(sess, guardado)
         nome = r.get("nome")
         if (not nome and evento == "UserPromptSubmit" and na_nuvem() and not guardado.get("pedido_lancador")
@@ -1074,14 +1231,14 @@ def tratar_estado(evento, entrada):
             # 057: contentor novo, sem reserva: o transcript lê-se uma só vez por contentor; se o --lancador
             # já correu, pede-se o nome (um --lancador que venha depois é tratado pelo PostToolUse dele)
             guardado["pedido_lancador"] = True
-            if lancador_no_transcript(transcript):
+            if lancador_no_transcript(historico):
                 saida["additionalContext"] = pedido_lancador_sem_nome()
         if nome:
             estado = estado_atual(fase, prs, lote_pr)
-            simbolo = simbolo_do_modo(transcript, entrada.get("prompt") or "")
+            simbolo = simbolo_do_modo(historico, prompt)
             letra = ""
             if not nome.endswith(" " + SUFIXO_LANCADOR):  # o lançador não leva letra
-                letra = letra_do_lote(transcript, entrada.get("prompt") or "")
+                letra = letra_do_lote(historico, prompt)
             sufixo = com_sufixo("", estado, simbolo, letra)  # o que guardamos: estado + símbolo + letra
             titulo_cli = entrada.get("session_title")
             novo = com_sufixo(nome, estado, simbolo, letra)
@@ -1100,6 +1257,10 @@ def tratar_estado(evento, entrada):
                 guardado["app"] = sufixo
 
         guardado["prs"], guardado["resolvidos"] = prs, resolvidos
+        if a_guardar is None:
+            guardado.pop("transcript", None)
+        else:
+            guardado["transcript"] = a_guardar
 
     if saida:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": evento, **saida}}, ensure_ascii=False))

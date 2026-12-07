@@ -248,6 +248,188 @@ class DepoisDasRespostas(Base):
         self.assertIsNone(self.respostas(sem_transcript=True))
 
 
+NAO_PERCEBI = ("Método — ele não percebeu uma pergunta (spec 059): guarda as respostas que deu às outras e "
+               "não as voltes a perguntar; reescreve só as que não percebeu, com o que se decide, o item pelo "
+               "nome, porque se decide agora e o efeito de cada opção, e volta a perguntar como na triagem "
+               "(lista no chat e seletor).")
+PERGUNTA_059 = {"question": "Onde guardamos as respostas?", "header": "Onde",
+                "options": [{"label": "No ficheiro", "description": "fica no repo"},
+                            {"label": "Escrever «não percebi»", "description": "reescreve esta pergunta"}]}
+
+
+DECIDE_TU = ("Método — ele deixou-te decidir (spec 059): nas perguntas a que disse «decide tu» vale a opção "
+             "recomendada, como decisão provisória: diz numa linha qual escolheste e põe-na em «Decisões "
+             "provisórias, a rever por ti» (na spec e no resumo da PR ou do lote). Conta como resposta dele: "
+             "não trava o modo seguido.")
+
+class NaoPercebi(Base):
+    """059 US2: «não percebi» (no chat ou no «Outra» do seletor) lembra de reexplicar só essa pergunta."""
+
+    def no_chat(self, prompt, *partes, sem_transcript=False, seletor="respondido", com_prompt=True):
+        """`seletor`: o que o último turno do Claude teve — um AskUserQuestion respondido, fechado
+        (sem resultado), recusado (is_error) ou nada. `com_prompt`: o transcript já tem a mensagem atual."""
+        entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo, "prompt": prompt}
+        if not sem_transcript:
+            turno = {"respondido": chamada("AskUserQuestion", {"questions": [PERGUNTA_059]}, "Respostas: ok"),
+                     "recusado": chamada("AskUserQuestion", {}, "recusado", erro=True),
+                     "fechado": chamada("AskUserQuestion", {})[:1],
+                     None: []}[seletor]
+            entrada["transcript_path"] = self.transcript(humano("pergunta"), *partes, turno,
+                                                         *([humano(prompt)] if com_prompt else []))
+        saida = self.correr(entrada)
+        return saida["hookSpecificOutput"]["additionalContext"] if saida else None
+
+    def no_seletor(self, resposta, *partes, resposta_completa=None, sem_transcript=False):
+        entrada = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": {"questions": [PERGUNTA_059]},
+                   "tool_response": resposta_completa if resposta_completa is not None
+                   else {"questions": [PERGUNTA_059], "answers": {PERGUNTA_059["question"]: resposta}}}
+        if not sem_transcript:
+            entrada["transcript_path"] = self.transcript(humano(), *partes)
+        saida = self.correr(entrada)
+        return saida["hookSpecificOutput"]["additionalContext"] if saida else None
+
+    def test_mensagem_com_nao_percebi_da_a_linha_junto_da_do_metodo(self):
+        self.assertEqual(self.no_chat("não percebi a 2", skill("metodo:ideia")), TRIAGEM + "\n" + NAO_PERCEBI)
+
+    def test_sem_acentos_nem_maiusculas(self):
+        self.assertEqual(self.no_chat("Nao ENTENDI", skill("metodo:ideia")), TRIAGEM + "\n" + NAO_PERCEBI)
+
+    def test_as_outras_formas(self):
+        for frase in ("não percebo o que perguntas", "não entendo", "Explica melhor a 3, por favor"):
+            self.assertIn(NAO_PERCEBI, self.no_chat(frase, skill("metodo:ideia")), frase)
+
+    def test_mensagem_normal_nao_da(self):
+        self.assertEqual(self.no_chat("faz isto", skill("metodo:ideia")), TRIAGEM)
+
+    def test_sem_transcript_nao_ha_pedidos(self):
+        # 059 (revisão): os pedidos só contam depois de perguntas, e sem transcript não se sabe
+        self.assertIsNone(self.no_chat("não percebi", sem_transcript=True))
+        self.assertIsNone(self.no_chat("faz isto", sem_transcript=True))
+
+    def test_sem_seletor_no_ultimo_turno_nao_da(self):
+        for com_prompt in (True, False):
+            saida = self.no_chat("não percebo porque o teste falha, explica melhor", skill("metodo:ideia"),
+                                 seletor=None, com_prompt=com_prompt)
+            self.assertEqual(saida, TRIAGEM)
+            self.assertEqual(self.no_chat("decide tu", skill("metodo:ideia"), seletor=None,
+                                          com_prompt=com_prompt), TRIAGEM)
+
+    def test_seletor_fechado_recusado_ou_respondido_conta(self):
+        for seletor in ("respondido", "fechado", "recusado"):
+            for com_prompt in (True, False):
+                self.assertIn(NAO_PERCEBI, self.no_chat("não percebi a 2", skill("metodo:ideia"), seletor=seletor,
+                                                        com_prompt=com_prompt), (seletor, com_prompt))
+
+    def test_seletor_de_um_turno_antigo_nao_conta(self):
+        for com_prompt in (True, False):
+            entrada = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.repo,
+                       "prompt": "não percebi a 2",
+                       "transcript_path": self.transcript(
+                           humano("pergunta"), skill("metodo:ideia"), chamada("AskUserQuestion", {}, "Respostas: ok"),
+                           humano("continua"), *([humano("não percebi a 2")] if com_prompt else []))}
+            saida = self.correr(entrada)["hookSpecificOutput"]["additionalContext"]
+            self.assertNotIn(NAO_PERCEBI, saida, com_prompt)
+
+    def test_outra_do_seletor_com_nao_percebo_da(self):
+        self.assertEqual(self.no_seletor("não percebo o que perguntas"), NAO_PERCEBI)
+
+    def test_no_seletor_junta_a_da_triagem(self):
+        self.assertEqual(self.no_seletor("não percebo o que perguntas", skill("metodo:ideia")),
+                         RESPOSTAS + "\n" + NAO_PERCEBI)
+
+    def test_opcao_com_rotulo_nao_percebi_nao_conta(self):
+        self.assertIsNone(self.no_seletor("Escrever «não percebi»"))
+        self.assertEqual(self.no_seletor("Escrever «não percebi» (Recommended)", skill("metodo:ideia")), RESPOSTAS)
+
+    def test_resposta_normal_nao_da(self):
+        self.assertIsNone(self.no_seletor("No ficheiro"))
+
+    def test_tool_response_sem_answers_nao_rebenta(self):
+        for resposta in ({}, {"questions": [PERGUNTA_059]}, {"answers": "não percebi"}, "não percebi", None, []):
+            self.assertIsNone(self.no_seletor("x", resposta_completa=resposta), resposta)
+
+
+    def test_decide_tu_no_chat_da_a_linha(self):
+        self.assertEqual(self.no_chat("decide tu na 3", skill("metodo:ideia")), TRIAGEM + "\n" + DECIDE_TU)
+
+    def test_as_formas_do_decide_tu(self):
+        for frase in ("decides tu", "Escolhe tu", "tu decides isso", "DECIDE TU"):
+            self.assertIn(DECIDE_TU, self.no_chat(frase, skill("metodo:ideia")), frase)
+
+    def test_decide_tu_sem_transcript_nao_sai(self):
+        self.assertIsNone(self.no_chat("decide tu", sem_transcript=True))
+
+    def test_negacao_em_decide_tu_nao_conta(self):
+        for frase in ("não decides tu", "não, não decides tu, quero a 2b", "Nao escolhe tu isto"):
+            self.assertNotIn(DECIDE_TU, self.no_chat(frase, skill("metodo:ideia")), frase)
+        self.assertIsNone(self.no_seletor("não decides tu"))
+        self.assertIn(DECIDE_TU, self.no_chat("decide tu", skill("metodo:ideia")))
+        self.assertIn(DECIDE_TU, self.no_chat("não percebi a 1, decide tu na 2", skill("metodo:ideia")))
+        self.assertIn(DECIDE_TU, self.no_chat("não decides tu a 1, mas na 2 decide tu", skill("metodo:ideia")))
+
+    def test_decide_tu_so_palavras_inteiras(self):
+        self.assertEqual(self.no_chat("decide tudo", skill("metodo:ideia")), TRIAGEM)
+
+    def test_decide_tu_no_outra_do_seletor_da(self):
+        self.assertEqual(self.no_seletor("Escolhe tu"), DECIDE_TU)
+
+    def test_nao_percebi_e_decide_tu_dao_as_duas(self):
+        self.assertEqual(self.no_chat("não percebi a 1, decide tu na 2", skill("metodo:ideia")),
+                         TRIAGEM + "\n" + NAO_PERCEBI + "\n" + DECIDE_TU)
+        self.assertEqual(self.no_seletor("não percebi a 1, decide tu na 2"), NAO_PERCEBI + "\n" + DECIDE_TU)
+
+    def test_mensagens_que_nao_sao_dele_nao_dao_pedidos(self):
+        for prompt in ("Another Claude session sent a message:\n<agent-message from=\"x\">\n  não percebi a 2\n</agent-message>",
+                       "<task-notification>\nnão percebi a 2\n</task-notification>",
+                       "<task-notification>\ndecide tu\n</task-notification>",
+                       "<cross-session-message from=\"y\">decide tu</cross-session-message>",
+                       "[SYSTEM NOTIFICATION] não percebi"):
+            for sem in (False, True):
+                saida = self.no_chat(prompt, sem_transcript=sem)
+                for linha in (NAO_PERCEBI, DECIDE_TU):
+                    self.assertNotIn(linha, saida or "", prompt)
+            self.assertIsNone(self.no_chat(prompt, sem_transcript=True), prompt)
+
+    def test_envelopes_automaticos_nao_dao_pedidos(self):
+        for prompt in ('<wake reason="external-event"><event source="github">… não percebi este bloco …</event></wake>',
+                       '<event source="github">decide tu</event>',
+                       '<webhook-payload>não percebo</webhook-payload>',
+                       '<child-session-event>explica melhor</child-session-event>'):
+            saida = self.no_chat(prompt, skill("metodo:ideia"))
+            self.assertEqual(saida, TRIAGEM, prompt)
+
+    def test_outra_sem_transcript_da_a_linha(self):
+        # o «Outra» vem sempre de um seletor: aí não há a condição do último turno
+        self.assertEqual(self.no_seletor("não percebo o que perguntas", sem_transcript=True), NAO_PERCEBI)
+        self.assertEqual(self.no_seletor("decide tu", sem_transcript=True), DECIDE_TU)
+
+    def multi(self, resposta):
+        q = {**PERGUNTA_059, "multiSelect": True}
+        entrada = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": {"questions": [q]},
+                   "tool_response": {"questions": [q], "answers": {q["question"]: resposta}}}
+        saida = self.correr(entrada)
+        return saida["hookSpecificOutput"]["additionalContext"] if saida else None
+
+    def test_multiselect_so_conta_o_texto_livre(self):
+        self.assertIsNone(self.multi("Escrever «não percebi», No ficheiro"))
+        self.assertEqual(self.multi("No ficheiro, não percebo a outra"), NAO_PERCEBI)
+        self.assertEqual(self.multi("não percebo, a outra, decide tu"), NAO_PERCEBI + "\n" + DECIDE_TU)
+
+    def test_duas_perguntas_um_rotulo_e_um_outra_dao_uma_linha(self):
+        q2 = {"question": "E o nome?", "header": "Nome", "options": [{"label": "Curto", "description": "x"}]}
+        respostas = {PERGUNTA_059["question"]: "Escrever «não percebi»", q2["question"]: "não percebo"}
+        entrada = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": self.repo,
+                   "tool_name": "AskUserQuestion", "tool_input": {"questions": [PERGUNTA_059, q2]},
+                   "tool_response": {"questions": [PERGUNTA_059, q2], "answers": respostas}}
+        self.assertEqual(self.correr(entrada)["hookSpecificOutput"]["additionalContext"], NAO_PERCEBI)
+
+    def test_mensagem_de_outra_sessao_mantem_a_linha_do_metodo(self):
+        prompt = "<agent-message from=\"x\">não percebi a 2</agent-message>"
+        self.assertEqual(self.no_chat(prompt, skill("metodo:ideia")), TRIAGEM)
+
+
 class GuardaDoCodigo(Base):
     """US4: o primeiro Edit/Write a código sem método é negado, uma vez por sessão."""
 
@@ -487,10 +669,30 @@ class PerguntasNoChat(Base):
 
     def test_depois_de_uma_resposta_a_guarda_volta_a_armar(self):
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        chamada("AskUserQuestion", PERGUNTAS, "1a, 2b")), RECUSA)
+                                        chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"), escrito("Vou ver o estado do repo.")), RECUSA)
 
-    def test_sem_lista_recusa_com_a_razao(self):
-        self.assertEqual(self.perguntar(), RECUSA)
+    def test_prosa_sem_lista_recusa_com_a_razao(self):
+        self.assertEqual(self.perguntar(escrito("Decidimos isto já, no seletor.")), RECUSA)
+
+    def test_sem_texto_visivel_nenhum_passa(self):
+        # #283: sem texto visível, a guarda não vê o que se escreveu e não pode recusar por isso
+        self.assertIsNone(self.perguntar())
+
+    def test_lista_do_passo_ainda_por_gravar_passa(self):
+        # #283, caso real: o turno já tinha prosa (antes de uma ferramenta) e a lista, escrita logo antes do
+        # seletor, ainda não estava no transcript quando o hook correu; era recusada com «Falta no chat: 1., 1a, 1b»
+        self.assertIsNone(self.perguntar(escrito("Vou ver o estado do repo."), chamada("Bash", {"command": "ls"})))
+
+    def test_prosa_no_mesmo_passo_do_seletor_recusa(self):
+        self.assertEqual(self.perguntar(escrito("Já está."), chamada("Bash", {"command": "ls"}),
+                                        escrito("Agora decides tu no seletor.")), RECUSA)
+
+    def test_a_recusa_nao_ensina_a_repetir_a_mesma_pergunta(self):
+        # #283: «A próxima tentativa passa» levava a reabrir o mesmo seletor sem escrever nada
+        self.perguntar(escrito("Decidimos no seletor."))
+        self.assertNotIn("próxima tentativa", self.razao.lower())
+        self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True), escrito("Um resumo."))
+        self.assertNotIn("próxima tentativa", self.razao.lower())
 
     def test_falta_uma_pergunta_recusa(self):
         self.assertEqual(self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem"))), RECUSA)
@@ -499,13 +701,13 @@ class PerguntasNoChat(Base):
         self.assertEqual(self.perguntar(escrito(LISTA.replace("Num ficheiro", "Noutro sítio"))), RECUSA)
 
     def test_lista_de_antes_da_ultima_mensagem_dele_nao_conta(self):
-        self.assertEqual(self.perguntar(escrito(LISTA), humano("e agora?")), RECUSA)
+        self.assertEqual(self.perguntar(escrito(LISTA), humano("e agora?"), escrito("Vou ver o estado do repo.")), RECUSA)
 
     def test_so_conta_o_texto_visivel_nao_o_pensamento(self):
-        self.assertEqual(self.perguntar(pensado(LISTA)), RECUSA)
+        self.assertEqual(self.perguntar(pensado(LISTA), escrito("Vou ver o estado do repo.")), RECUSA)
 
     def test_texto_dentro_de_um_resultado_de_ferramenta_nao_conta(self):
-        self.assertEqual(self.perguntar(chamada("Bash", {"command": "cat lista.md"}, LISTA)), RECUSA)
+        self.assertEqual(self.perguntar(chamada("Bash", {"command": "cat lista.md"}, LISTA), escrito("Vou ver o estado do repo.")), RECUSA)
 
     def test_recusa_so_uma_vez_por_turno(self):
         # o texto visível às vezes fica no transcript como bloco de pensamento vazio, e o hook não o vê:
@@ -517,7 +719,7 @@ class PerguntasNoChat(Base):
 
     def test_recusa_de_um_turno_anterior_nao_conta(self):
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        humano("outra coisa")), RECUSA)
+                                        humano("outra coisa"), escrito("Vou ver o estado do repo.")), RECUSA)
 
     def test_segunda_tentativa_passa_qualquer_que_seja_o_texto_do_erro(self):
         # o formato do tool_result de uma recusa não está garantido: basta um erro deste bloco neste turno
@@ -529,7 +731,7 @@ class PerguntasNoChat(Base):
                                 "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
                                         escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"),
-                                        entrada_da_ferramenta=outro), RECUSA)
+                                        escrito("Vou ver o estado do repo."), entrada_da_ferramenta=outro), RECUSA)
 
     def test_rotulos_curtos_nao_casam_dentro_de_outras_palavras(self):
         sim_nao = {"questions": [{"question": "Faz sentido assim?", "header": "S", "multiSelect": False,
@@ -692,6 +894,28 @@ PR_DOCS_SEGUIDO = ("Método — 📄 PR docs: modo seguido: a spec está feita; 
 
 def dito(texto):
     return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": texto}]}}
+
+
+class UmaLeitura(Base):
+    """Spec 060: a fase e o lançador vêm de uma só leitura do transcript."""
+
+    def test_estado_atual_abre_o_transcript_uma_vez(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("seguir_o_metodo", os.path.join(AQUI, "seguir-o-metodo.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        hook.ES = hook.estado_da_sessao()
+        caminho = self.transcript(humano("Nome da sessão: «X»"), humano("outra"), skill("metodo:us"))
+        n, aberto = [0], open
+
+        def contado(ficheiro, *args, **kwargs):
+            if ficheiro == caminho:
+                n[0] += 1
+            return aberto(ficheiro, *args, **kwargs)
+        hook.ES.open = contado
+        entrada = {"session_id": "s1", "cwd": self.repo, "prompt": "faz isto", "transcript_path": caminho}
+        self.assertEqual(hook.estado_atual(entrada), "🔨 US")
+        self.assertEqual(n[0], 1)
 
 
 class ModoDaSessao(Base):

@@ -164,6 +164,9 @@ provisórias) põe cada pergunta num comentário da issue do item e passa-a a
 `vez:tua`: a pergunta fica no quadro e a sessão pode ser arquivada (spec 054). O
 lançador sabe-o e di-lo no resumo.
 
+«decide tu» (spec 059) é uma resposta dele: não trava o modo seguido, mas a
+decisão fica listada em «Decisões provisórias, a rever por ti».
+
 1. A spec escreve-se como acima (passos 4 a 8) e vai no seu commit `docs:`,
    na branch da sessão. Não há PR de docs à parte.
 2. Na mesma branch, cada US sai pelo `/metodo:us`: teste primeiro e um commit

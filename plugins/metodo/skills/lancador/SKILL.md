@@ -90,18 +90,36 @@ Como no `/metodo:pendentes` (pull primeiro, cruzar com o git), mas só entram:
 - do `docs/ideias.md`, as ideias **por trabalhar**.
 
 **Repo sem `docs/EM-CURSO.md` nem `docs/ideias.md` (spec 040, guia `issues.md`)**: a lista vem das
-issues abertas, com `list_issues` por label e sem `body`: `vez:minha`
-(`vez:tua`, `vez:terreno` e `vez:app` ficam de fora), as sub-issues `us`
-abertas agrupadas por `spec` (`[SKILL] implementar 007 — … (faltam US1–US3)`)
+issues abertas, com `list_issues` por label e sem `body`: `vez:minha`,
+as sub-issues `us` abertas agrupadas por `spec` (`[SKILL] implementar 007 — … (faltam US1–US3)`)
 e as `ideia`. **`vez:servidor`** (spec 045): um lançador no servidor
-propõe-nas como as `vez:minha`, sempre para o servidor; um lançador na nuvem
-deixa-as de fora e diz numa linha quantas esperam
-(`3 passos de servidor à espera de um lançador no servidor`).
+propõe-nas como as `vez:minha`, sempre para o servidor.
 
-**Ordem da lista** (spec 045): primeiro o que desbloqueia outras coisas (as
+**Os pendentes dele** (spec 061): `vez:tua`, `vez:app` e `vez:terreno` (e, na
+nuvem, `vez:servidor`) não entram na lista de lançamento, mas aparecem por
+baixo dela, no bloco «Os teus pendentes». Lê as issues abertas dessas labels
+(`list_issues` por label, sem `body`; o `depende` sai da linha `Depende de: #N`
+do corpo, quando lida) e passa-as a `python3 ../../lancar.py dele --dados
+<ficheiro> --ambiente <nuvem|servidor> [--item-despachar N]`; o `--item-despachar`
+é o número que o item «Despachar pendentes» tem na lista (sem ele, a linha final não sai).
+
+Quando há pendentes dele que dão daqui (todos menos `vez:servidor` na nuvem), a
+lista leva um item a mais, **sempre o último**:
+`N. «Despachar pendentes» — os teus K pendentes, um a um — Sonnet · nuvem · custo baixo · tempo curto`
+(K são os que dão daqui; as estimativas vêm de `lancar.py estimativa --tipo
+despachar`). Esse N é o `--item-despachar` do `dele`. Lança-se como os outros,
+com o «sim» à lista. Só há uma destas sessões de cada vez: se já há uma
+«Despachar pendentes» viva (`list_sessions`, `mine: true`, não arquivada), o
+lançador não propõe outra e diz numa linha que já está a correr.
+
+**Ordem da lista** (spec 061): primeiro o que desbloqueia outras coisas (as
 dependências, abaixo, incluindo a linha `Depende de: #N` do corpo de uma
-issue), e, entre as que estão prontas, a issue mais antiga primeiro
-(`created_at`). Sem labels de prioridade nem ordem à mão.
+issue); depois, por grupo, as specs por implementar, a seguir `vez:minha` e
+bugs, a seguir as ideias; dentro do grupo, a mais antiga (`created_at`). Não
+a faças à mão: passa os itens a `python3 ../../lancar.py ordem --dados
+<ficheiro>` (a partir da pasta desta skill) com
+`[{"id", "grupo": "spec|minha|bug|ideia", "criado", "depende": [ids]}]` e usa
+a ordem que imprime. Sem labels de prioridade nem ordem à mão.
 
 **Fica de fora o que tem a label `em-curso`**: outra sessão já o reservou. Se
 uma tem `em-curso` mas nenhuma branch nem PR aberta, diz-se numa linha (reserva
@@ -238,6 +256,24 @@ de PR vinda do global, abre direto na lista, sem nem `servidor:` nem `nuvem:`:
 Lançar (2 itens):
 1. «Ordem das features» — implementar 031 — Sonnet · nuvem · custo médio · tempo médio
 2. «Títulos das lançadas» — corrigir os títulos — Sonnet · nuvem · custo baixo · tempo curto
+```
+
+**Os teus pendentes** (spec 061) vêm logo por baixo da lista, tal como o
+`lancar.py dele` os imprime (nada, se não houver nenhum). As linhas deles são
+`- #163 — título`, nunca numeradas: não são itens da lista nem se lançam, e o
+«sim» à lista não os toca.
+
+```
+Os teus pendentes (3):
+
+É a tua vez:
+- #147 — Decidir o nome da feature
+
+Por testar no terreno — só se fecham depois de testares:
+- #153 — Testar o login no telemóvel
+
+Passos de servidor — não dá daqui: só num lançador no servidor:
+- #170 — Passar o deploy à mão
 ```
 
 **O teto é de 5 sessões no servidor** (o número dele, 2026-11-29; vale também
@@ -462,7 +498,7 @@ leva a label se algum item dele for «com preview».
 É uma escala grosseira, sem números: não inventa euros, tokens nem horas. O
 tamanho do item (pequeno, médio, grande) dá o tempo; o custo é o mesmo
 tamanho, um degrau acima se o modelo for Opus. A escala sai do
-`lancar.py estimativa --tipo <pendente|ideia|bug|spec> [--us <n>] [--modo <ciclo|seguido>] --modelo <opus|sonnet|haiku>`,
+`lancar.py estimativa --tipo <pendente|ideia|bug|spec|despachar> [--us <n>] [--modo <ciclo|seguido>] --modelo <opus|sonnet|haiku>`,
 um comando por item (`--us` é o número de US por fazer da spec; `--modo` é o
 da ideia): o lançador não a calcula de cabeça. Uma ideia sem sufixo (`3s`/`3c`)
 mostra na lista o intervalo, porque ele ainda não escolheu o modo (corre-se o
@@ -646,6 +682,13 @@ todas na mesma resposta:
   entrega e o que a sessão nunca faz). Falha com uma mensagem clara se faltar
   a linha das escolhas ou se `--lote` vier sem `--lancador`: corrige-se a
   chamada, não se acrescenta o que falta à mão.
+
+  A sessão «Despachar pendentes» (spec 061 US3) monta-se com `--tipo despachar`:
+  `python3 ../../lancar.py prompt --tipo despachar --pendentes "163,153" --nome
+  "Despachar pendentes" --repo … --modo … --merge … --ronda … --ambiente …` (os
+  números pela ordem do bloco «Os teus pendentes», os que dão daqui). Vai sempre
+  em Sonnet, na nuvem (servidor só se não houver nuvem), fora de qualquer lote,
+  sem `--issue` e sem reserva `em-curso`: não escreve código.
 
   `python3 ../../lancar.py fecha --dados <ficheiro.json|->` imprime as linhas
   `Closes`/`Refs` da PR do lote a partir das sub-issues (spec 047; ver «Juntar

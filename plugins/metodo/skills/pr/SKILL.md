@@ -350,7 +350,11 @@ desse bloco escrevem-se primeiro no chat, no mesmo turno (spec 025):
 - opções por letra com o número da pergunta (`1a.`, `1b.`), na ordem do
   seletor, **cada uma na sua linha**, por baixo da pergunta, a recomendada
   marcada `(recomendada)` e uma descrição curta;
-- no fim, uma linha: pode responder no seletor ou aqui, por exemplo «1a, 2c».
+- cada pergunta leva sempre (spec 059): o que se decide, o item pelo nome (não
+  só o número), porque se decide agora e, na descrição de cada opção, o que ela
+  muda;
+- no fim, uma linha: pode responder no seletor ou aqui, por exemplo «1a, 2b»;
+  «não percebi a 2» ou «decide tu» também valem.
 
 Nunca num parágrafo corrido: no telemóvel não se lê. Assim:
 
@@ -363,7 +367,7 @@ Nunca num parágrafo corrido: no telemóvel não se lê. Assim:
 2a. Só ele — a pessoa da sessão
 2b. Qualquer um — também sub-agentes
 
-Podes responder no seletor ou aqui, por exemplo «1a, 2b».
+Podes responder no seletor ou aqui, por exemplo «1a, 2b»; «não percebi a 2» ou «decide tu» também valem.
 ```
 
 Logo a seguir abre-se o seletor com as mesmas perguntas e opções, pela mesma
@@ -373,6 +377,16 @@ não estiver no chat.
 
 Se ele fechar o seletor e responder no chat, essa resposta vale como a do
 seletor: lê-se «1a, 2c» como as opções e o texto livre como «Other».
+
+Como se leem as respostas (spec 059), no chat ou no «Outra» do seletor:
+
+- «não percebi» (ou «não percebo», «não entendi», «explica melhor»): guardam-se
+  as respostas às outras perguntas; reescreve-se só a que ele não percebeu, com
+  mais contexto, e volta a perguntar-se como na triagem (lista e seletor);
+- «decide tu»: vale a opção recomendada, como decisão provisória; diz-se numa
+  linha qual foi e entra em «Decisões provisórias, a rever por ti» (na spec e no
+  resumo da PR ou do lote);
+- uma resposta parcial («1a, 3b, 2 não percebi») guarda as respondidas.
 
 Toda a pergunta a ele, em qualquer passo (spec, bug, US, lançador, lote), vai
 assim: lista numerada e seletor. Uma pergunta solta no fim da resposta, sem

@@ -2,8 +2,10 @@
 
 Correr: python3 -m unittest discover -s plugins/metodo/hooks -p 'testar_*.py'
 """
+import contextlib
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.path.join(AQUI, "estado-da-sessao.py")
@@ -1393,6 +1396,291 @@ class Hook(Base):
         es = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(es)
         return es
+
+    # --- 060 US1: o hook lê o histórico uma vez por evento ---
+
+    def contar_aberturas(self, es, caminho):
+        """Conta (em es.open) as aberturas do transcript; devolve a lista com a contagem."""
+        n, aberto = [0], open
+
+        def contado(ficheiro, *args, **kwargs):
+            if ficheiro == caminho:
+                n[0] += 1
+            return aberto(ficheiro, *args, **kwargs)
+        es.open = contado
+        return n
+
+    def evento_em_processo(self, es, entrada):
+        """Corre es.tratar_estado no processo, com o ambiente dos testes; devolve o que o hook escreveu."""
+        escrito = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(escrito):
+            es.tratar_estado(entrada["hook_event_name"], entrada)
+        return json.loads(escrito.getvalue())["hookSpecificOutput"] if escrito.getvalue().strip() else {}
+
+    def test_060_user_prompt_submit_de_lote_abre_o_transcript_uma_vez(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")  # nome, modo (⏩) e letra
+        caminho = self.transcript([humano(p), *skill("metodo:us"), resposta("ok"), humano("continua")])
+        es = self.modulo()
+        n = self.contar_aberturas(es, caminho)
+        saida = self.evento_em_processo(es, {
+            "hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": caminho,
+            "cwd": self.repo, "prompt": "continua", "session_title": "MONEY 2"})
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🔨 US ⏩ C")
+        self.assertIn('"Títulos das lançadas 🔨 US ⏩ C"', saida["additionalContext"])
+        self.assertEqual(n[0], 1)
+
+    def test_060_post_tool_use_relevante_abre_o_transcript_uma_vez(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        self.primeira([humano(p)], prompt=p)  # a troca do nome, num evento à parte
+        caminho = self.transcript([humano(p), humano("continua")])
+        es = self.modulo()
+        n = self.contar_aberturas(es, caminho)
+        saida = self.evento_em_processo(es, {
+            "hook_event_name": "PostToolUse", "session_id": "s1", "transcript_path": caminho, "cwd": self.repo,
+            "tool_name": "Skill", "tool_input": {"skill": "metodo:us"}, "tool_response": "ok"})
+        self.assertNotIn("sessionTitle", saida)
+        self.assertIn('"Títulos das lançadas 🔨 US ⏩ C"', saida["additionalContext"])
+        self.assertEqual(n[0], 1)
+
+    # --- 060 US2: cada evento lê só o que cresceu desde o anterior ---
+
+    def evento_060(self, es, caminho, titulo="MONEY 2", prompt="continua"):
+        return self.evento_em_processo(es, {
+            "hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": caminho,
+            "cwd": self.repo, "prompt": prompt, "session_title": titulo})
+
+    def contar_linhas(self, es):
+        """Conta (em es.Historico.alimentar) as linhas interpretadas; devolve a lista com a contagem."""
+        n, alimentar = [0], es.Historico.alimentar
+
+        def contada(h, linha):
+            n[0] += 1
+            return alimentar(h, linha)
+        es.Historico.alimentar = contada
+        return n
+
+    def estado_guardado(self):
+        with open(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json")) as f:
+            return json.load(f)
+
+    def test_060_o_segundo_evento_so_interpreta_as_linhas_novas_e_o_resultado_e_o_de_ler_tudo(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        antes = [humano(p), *skill("metodo:us"), resposta("ok")]
+        novas = [*skill("metodo:depurar"), humano("continua")]
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript(antes))
+        self.assertEqual(n[0], 4)
+        n[0] = 0
+        caminho = self.transcript(antes + novas)  # o mesmo prefixo, mais três linhas
+        titulo = "Títulos das lançadas 🔨 US ⏩ C"
+        saida = self.evento_060(es, caminho, titulo=titulo)
+        self.assertEqual(n[0], 3)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🐞 bug ⏩ C")
+        os.remove(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json"))  # sem estado: lê tudo
+        n[0] = 0
+        self.assertEqual(self.evento_060(es, caminho, titulo=titulo), saida)
+        self.assertEqual(n[0], 7)
+
+    def test_060_historico_reescrito_com_o_mesmo_tamanho_le_tudo_outra_vez(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript([humano(p), *skill("metodo:us"), resposta("aaaa")]))
+        n[0] = 0
+        self.evento_060(es, self.transcript([humano(p), *skill("metodo:us"), resposta("bbbb")]))
+        self.assertEqual(n[0], 4)
+
+    def test_060_historico_reescrito_mais_curto_le_tudo_outra_vez_e_vale_o_novo(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript([humano(p), *skill("metodo:us"), resposta("ok"), resposta("ok")]))
+        n[0] = 0
+        saida = self.evento_060(es, self.transcript([humano(p), *skill("metodo:depurar")]),
+                                titulo="Títulos das lançadas 🔨 US ⏩ C")
+        self.assertEqual(n[0], 3)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🐞 bug ⏩ C")
+
+    def test_060_linha_sem_fim_de_linha_so_conta_quando_fica_completa(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        caminho = self.transcript([humano(p), resposta("ok")])
+        with open(caminho, "a") as f:
+            f.write(json.dumps(humano("Passas ao **lote B**")))  # a meio de ser escrita: sem \n
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        saida = self.evento_060(es, caminho)
+        self.assertEqual((n[0], saida["sessionTitle"]), (2, "Títulos das lançadas ⏩ C"))
+        n[0] = 0
+        with open(caminho, "a") as f:
+            f.write("\n")
+        saida = self.evento_060(es, caminho, titulo="Títulos das lançadas ⏩ C")
+        self.assertEqual((n[0], saida["sessionTitle"]), (1, "Títulos das lançadas ⏩ B"))
+
+    def test_060_estado_guardado_que_nao_serve_le_tudo_desde_o_inicio(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        linhas = [humano(p), *skill("metodo:us"), resposta("ok")]
+        estragos = {
+            "nao e um dicionario": lambda t: "lixo",
+            "sem offset": lambda t: {k: v for k, v in t.items() if k != "offset"},
+            "offset de texto": lambda t: dict(t, offset="3"),
+            "offset maior do que o ficheiro": lambda t: dict(t, offset=10 ** 9),
+            "impressao que nao bate": lambda t: dict(t, impressao="0" * 40),
+            "outro caminho": lambda t: dict(t, caminho="/outro.jsonl"),
+            "outra pasta": lambda t: dict(t, cwd="/outra"),
+            "historico que nao e um dicionario": lambda t: dict(t, historico=[1, 2]),
+            "chamadas do tipo errado": lambda t: dict(t, historico=dict(t["historico"], chamadas=7)),
+            "fase do tipo errado": lambda t: dict(t, historico=dict(t["historico"], fase=7)),
+            "sem historico": lambda t: {k: v for k, v in t.items() if k != "historico"},
+        }
+        for nome, estrago in estragos.items():
+            with self.subTest(nome):
+                shutil.rmtree(os.path.join(self.tmp, "metodo-estado"), ignore_errors=True)
+                es = self.modulo()
+                n = self.contar_linhas(es)
+                caminho = self.transcript(linhas)
+                self.evento_060(es, caminho)
+                estado = self.estado_guardado()
+                estado["transcript"] = estrago(estado["transcript"])
+                with open(os.path.join(self.tmp, "metodo-estado", "titulo-s1.json"), "w") as f:
+                    json.dump(estado, f)
+                n[0] = 0
+                self.evento_060(es, caminho, titulo="Títulos das lançadas 🔨 US ⏩ C")
+                self.assertEqual(n[0], 4)
+
+    def test_060_chamada_resolvida_sai_do_estado_e_a_pendente_fica_para_o_resultado_chegar_depois(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        self.prs({7: ("OPEN", "")})
+        chamada_pr, resultado_pr = pr_criada(7)
+        resolvida = skill("metodo:us")
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript([humano(p), *resolvida, chamada_pr]))
+        pendentes = self.estado_guardado()["transcript"]["historico"]["chamadas"]
+        self.assertEqual([c[0] for c in pendentes], [chamada_pr["message"]["content"][0]["id"]])  # só a do gh pr create
+        n[0] = 0
+        saida = self.evento_060(es, self.transcript([humano(p), *resolvida, chamada_pr, resultado_pr]),
+                                titulo="Títulos das lançadas 🔨 US ⏩ C")
+        self.assertEqual(n[0], 1)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🔵 PR aberto ⏩ C")
+        estado = self.estado_guardado()
+        self.assertEqual(estado["transcript"]["historico"]["chamadas"], [])
+        self.assertIn(URL.format(7), estado["prs"])
+
+    def test_060_um_merge_qualquer_nao_tira_a_cache(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        antes = [humano(p), *bash("git merge origin/main", "Already up to date.")]
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript(antes))
+        self.assertFalse(self.estado_guardado()["transcript"]["historico"]["por_tentar"])
+        n[0] = 0
+        self.evento_060(es, self.transcript(antes + [humano("e agora?")]))
+        self.assertEqual(n[0], 1)
+
+    def test_060_gh_pr_merge_por_resolver_obriga_a_ler_tudo_ate_resolver_e_depois_volta_a_cache(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        self.prs({12: ("MERGED", PARA_TESTAR)})
+        linhas = [humano(p), *bash("gh pr merge feat/x --merge", "✓ Merged")]  # o gh ainda não resolve a branch
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript(linhas))
+        self.assertTrue(self.estado_guardado()["transcript"]["historico"]["por_tentar"])
+        n[0] = 0
+        linhas.append(humano("e agora?"))
+        self.evento_060(es, self.transcript(linhas))
+        self.assertEqual(n[0], 4)  # tudo outra vez
+        self.aliases({"moneymanager:feat/x": URL.format(12)})
+        n[0] = 0
+        linhas.append(humano("outra"))
+        saida = self.evento_060(es, self.transcript(linhas), titulo="Títulos das lançadas ⏩ C")
+        self.assertEqual(n[0], 5)  # relê tudo e desta vez resolve
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas 🧪 testar ⏩ C")
+        self.assertFalse(self.estado_guardado()["transcript"]["historico"]["por_tentar"])
+        n[0] = 0
+        linhas.append(humano("mais uma"))
+        self.evento_060(es, self.transcript(linhas), titulo="Títulos das lançadas 🧪 testar ⏩ C")
+        self.assertEqual(n[0], 1)  # a cache voltou
+
+    # --- 060: correções da revisão ---
+
+    def test_060_transcript_ilegivel_nao_mexe_no_titulo_nem_no_estado_guardado(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        caminho = self.transcript([humano(p), *skill("metodo:us")])
+        es = self.modulo()
+        self.evento_060(es, caminho)
+        antes = self.estado_guardado()
+
+        def ilegivel(ficheiro, *args, **kwargs):
+            if ficheiro == caminho:
+                raise OSError("EIO")
+            return open(ficheiro, *args, **kwargs)
+        es.open = ilegivel
+        saida = self.evento_060(es, caminho, titulo="Títulos das lançadas 🔨 US ⏩ C")
+        self.assertEqual(saida, {})
+        self.assertEqual(self.estado_guardado(), antes)
+
+    def test_060_so_se_guardam_as_chamadas_pendentes_que_o_hook_usa_e_so_o_que_ele_le(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        grande = "x" * 200000
+        escrita = chamada("Write", {"file_path": "/tmp/x", "content": grande})[0]  # interrompida: sem resultado
+        mcp = chamada("mcp__github__create_pull_request",
+                      {"owner": "Gouchinha", "repo": "moneymanager", "title": "t", "body": grande})[0]
+        bash_ = bash("echo ola", "")[0]
+        bash_["message"]["content"][0]["input"]["description"] = grande
+        es = self.modulo()
+        self.evento_060(es, self.transcript([humano(p), escrita, mcp, bash_]))
+        guardadas = {c[1]: c[2] for c in self.estado_guardado()["transcript"]["historico"]["chamadas"]}
+        self.assertEqual(guardadas, {"mcp__github__create_pull_request": {"owner": "Gouchinha", "repo": "moneymanager"},
+                                     "Bash": {"command": "echo ola"}})
+
+    def test_060_a_impressao_apanha_a_primeira_linha_reescrita_num_historico_grande(self):
+        def historico(letra):
+            return [humano(self.lote(letra, "/metodo:ideia", "seguido")), resposta("a" * 5000),
+                    resposta("b" * 5000), resposta("c" * 5000)]
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript(historico("C")))
+        self.assertGreater(os.path.getsize(os.path.join(self.tmp, "s1.jsonl")), 12288)
+        n[0] = 0
+        saida = self.evento_060(es, self.transcript(historico("D")), titulo="Títulos das lançadas ⏩ C")
+        self.assertEqual(n[0], 4)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏩ D")
+
+    def test_060_a_letra_do_troco_ja_lido_fica_no_estado(self):
+        p = self.lote("C", "/metodo:ideia", "seguido")
+        antes = [humano(p), humano("Passas ao **lote B**\nO resumo vai para o lançador."), resposta("ok")]
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        self.evento_060(es, self.transcript(antes))
+        n[0] = 0
+        saida = self.evento_060(es, self.transcript(antes + [resposta("mais")]), titulo="Títulos das lançadas ⏩ B")
+        self.assertEqual(n[0], 1)
+        self.assertNotIn("sessionTitle", saida)  # continua «B»: não volta à letra do lote da 1.ª mensagem
+        self.assertEqual(self.estado_guardado()["letra"], "B")
+
+    def test_060_o_seletor_sem_resultado_fica_no_estado_e_o_modo_chega_no_evento_seguinte(self):
+        p = self.ideia("seguido")
+        pergunta, resposta_ = chamada("AskUserQuestion", {"questions": []}, "Escolheste: Ciclo [ciclo]")
+        es = self.modulo()
+        n = self.contar_linhas(es)
+        saida = self.evento_060(es, self.transcript([humano(p), pergunta]))
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏩")
+        n[0] = 0
+        saida = self.evento_060(es, self.transcript([humano(p), pergunta, resposta_]), titulo="Títulos das lançadas ⏩")
+        self.assertEqual(n[0], 1)
+        self.assertEqual(saida["sessionTitle"], "Títulos das lançadas ⏸")
+
+    def test_060_na_nuvem_sem_reserva_com_lancador_corrido_abre_o_transcript_uma_vez(self):
+        self.env.pop("CLAUDE_CODE_ENVIRONMENT_KIND")
+        self.env.update(CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE="cloud_default")
+        self.reservar(None)
+        caminho = self.transcript([humano("lança as sessões"), *bash(self.LANCAR, "Esta sessão passa a lançador")])
+        es = self.modulo()
+        n = self.contar_aberturas(es, caminho)
+        saida = self.evento_060(es, caminho, titulo="Lançador")
+        self.assertEqual(saida["additionalContext"], es.pedido_lancador_sem_nome())
+        self.assertEqual(n[0], 1)
 
     def test_055_lote_numa_spec_sem_modo_leva_a_letra_a_seguir_ao_estado(self):
         p = self.lote("C")

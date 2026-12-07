@@ -1,4 +1,4 @@
-Issues do método (spec 040). Guia que as skills `ideia`, `em-curso`, `lancador`, `pendentes`, `fecho`, `us`, `pr`, `licao`, `release` e `retrospetiva` seguem; não se repete nelas.
+Issues do método (spec 040). Guia que as skills `ideia`, `em-curso`, `lancador`, `pendentes`, `despachar`, `fecho`, `us`, `pr`, `licao`, `release` e `retrospetiva` seguem; não se repete nelas.
 
 ## Que regime vale
 

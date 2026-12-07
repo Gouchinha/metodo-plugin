@@ -57,6 +57,22 @@ maneira como a sessão começava e depois das respostas às perguntas.
   ler passa: sub-agentes, `claude -p`/SDK (CLAUDE_CODE_ENTRYPOINT sdk*) e a ronda
   noturna. Mensagens a outras sessões são ferramentas e não contam. Falhar deixa parar.
 
+- Spec 059 (US2): se ele escreve «não percebi», «não percebo», «não entendi», «não entendo» ou
+  «explica melhor» — na mensagem (UserPromptSubmit) ou no «Outra» do seletor (PostToolUse de
+  AskUserQuestion; uma resposta que é o rótulo de uma opção não conta, e numa pergunta multiSelect a
+  resposta parte-se por «, » e só o que não é rótulo conta) —, junta-se às linhas de contexto uma que
+  manda guardar as respostas às outras e reescrever só a pergunta que ele não percebeu. Tabela PEDIDOS.
+  Na mensagem só conta se o último turno do Claude (desde a mensagem dele anterior à atual) abriu um
+  AskUserQuestion, respondido, fechado ou recusado; sem transcript legível não há pedidos aí. No «Outra»
+  não há esta condição (vem sempre de um seletor) e sai mesmo sem transcript.
+  US3: «decide tu», «decides tu», «escolhe tu» ou «tu decides» (mesmos sítios) juntam a linha DECIDE_TU:
+  vale a opção recomendada, como decisão provisória, dita numa linha e posta em «Decisões provisórias,
+  a rever por ti»; conta como resposta dele e não trava o modo seguido. Uma frase destas logo depois de
+  «não» («não decides tu») não conta. Os pedidos só valem se o prompt for dele: um que contenha
+  <agent-message, <task-notification>, <cross-session-message, [SYSTEM NOTIFICATION, <wake ,
+  <event source=, <webhook-payload ou <child-session-event (relatórios de sub-agentes, outras sessões,
+  eventos automáticos) não os dá.
+
 Cada evento tem a sua função, escolhida em main() (EVENTOS). Uma guarda nova
 (spec 031) é uma função e uma linha nessa tabela, mais a entrada no
 hooks.json. A da spec 026 (só o Sonnet escreve código) vive à parte, em
@@ -173,8 +189,10 @@ def estado_atual(entrada):
         return None
     prs, resolvidos = prs_guardadas(entrada.get("session_id") or "sem-id")
     prompt = entrada.get("prompt") or ""
-    urls, fase, _ = ES.varrer_transcript(transcript, entrada.get("cwd") or os.getcwd(), dict(resolvidos),
-                                         ES.lote_da_sessao(transcript, prompt))
+    historico = ES.ler_transcript(transcript, entrada.get("cwd") or os.getcwd(), dict(resolvidos), prompt)  # 060: uma leitura
+    if historico.ilegivel:
+        raise OSError(transcript)  # como o varrer_transcript de antes
+    urls, fase = historico.prs, historico.fase
     m = SKILL_NA_MENSAGEM.match(prompt) or ES.COMANDO_MAO.search(prompt)
     if m and ES.fase_por_skill(m.group(1)) is not ES.SEM_MUDANCA:
         fase = ES.fase_por_skill(m.group(1))
@@ -349,15 +367,17 @@ def texto_visivel(d):
 
 
 def o_turno_ate_aqui(transcript):
-    """(texto escrito no chat, recusas por gastar, texto escrito depois da última recusa), desde a
-    última mensagem dele. O texto é o
+    """(texto escrito no chat, recusas por gastar, texto escrito depois da última recusa, texto do passo),
+    desde a última mensagem dele. O texto é o
     visível: os blocos `text` das mensagens do assistente e as narrações, nunca o pensamento
     nem resultados de ferramentas. «Recusas por gastar»: quantos AskUserQuestion deste turno
     voltaram com erro (a recusa deste hook, seja qual for o formato do resultado, ou o seletor
     fechado) sem que um seletor tenha sido respondido depois — seja ou não o mesmo bloco, porque
     o Claude reescreve o bloco entre tentativas. O terceiro valor é o texto visível escrito depois
-    do último AskUserQuestion recusado."""
-    partes, perguntas, recusas, depois = [], set(), 0, []
+    do último AskUserQuestion recusado. O quarto é o texto visível do passo do seletor: o escrito depois
+    do último resultado de ferramenta (#283: é aí que a lista vai, e é o que às vezes ainda não está
+    gravado quando o hook corre)."""
+    partes, perguntas, recusas, depois, passo = [], set(), 0, [], []
     with open(transcript, encoding="utf-8") as f:  # um transcript ilegível rebenta aqui e deixa passar
         for linha in f:
             try:
@@ -365,18 +385,21 @@ def o_turno_ate_aqui(transcript):
             except ValueError:
                 continue
             if ES.mensagem_humana(d):
-                partes, perguntas, recusas, depois = [], set(), 0, []
+                partes, perguntas, recusas, depois, passo = [], set(), 0, [], []
                 continue
             if d.get("type") == "assistant":
                 partes += texto_visivel(d)
                 depois += texto_visivel(d)
+                passo += texto_visivel(d)
+            if ES.blocos(d, "tool_result"):
+                passo = []
             perguntas |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
             for b in ES.blocos(d, "tool_result"):
                 if b.get("tool_use_id") in perguntas:
                     recusas = recusas + 1 if b.get("is_error") else 0
                     if b.get("is_error"):
                         depois = []
-    return "\n".join(partes), recusas, "\n".join(depois)
+    return "\n".join(partes), recusas, "\n".join(depois), "\n".join(passo)
 
 
 def sem_marcadores(entrada_da_ferramenta, escrito):
@@ -431,7 +454,7 @@ def perguntas_no_chat(entrada):
     if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
         return
     try:
-        escrito, recusas, depois = o_turno_ate_aqui(transcript)
+        escrito, recusas, depois, passo = o_turno_ate_aqui(transcript)
     except (OSError, UnicodeDecodeError):
         return
     # Depois de uma recusa neste turno a verificação é tolerante, só pela estrutura e só sobre o texto
@@ -439,6 +462,11 @@ def perguntas_no_chat(entrada):
     # reais, 2 a 5 recusas seguidas) e o texto às vezes não está no transcript quando o hook corre,
     # por isso sem texto passa e com marcadores passa; um resumo em prosa é recusado outra vez. À
     # terceira tentativa passa sempre. Um seletor respondido volta a armar a guarda.
+    # #283: sem texto visível no passo do seletor (depois da última ferramenta), a guarda não vê o que
+    # lá se escreveu: a lista ainda pode não estar gravada. Só recusa quando vê texto sem a lista;
+    # recusar às cegas fazia abrir o mesmo seletor duas e três vezes.
+    if not passo.strip():
+        return
     if recusas >= 2:
         return
     if recusas:
@@ -448,11 +476,11 @@ def perguntas_no_chat(entrada):
         if faltas:
             negar(f"{PERGUNTAS_NO_CHAT} Um resumo não chega: escreve no texto visível cada pergunta numa "
                   f"linha com o número (1., 2.) e cada opção na sua linha com o marcador 1a, 1b…; "
-                  f"faltam {', '.join(faltas)}. A próxima tentativa passa.")
+                  f"faltam {', '.join(faltas)}. Não reabras o seletor sem escrever antes essa lista.")
         return
     faltas = falta_no_chat(entrada.get("tool_input"), escrito)
     if faltas:
-        negar(f"{PERGUNTAS_NO_CHAT} Falta no chat: {'; '.join(faltas)}.")
+        negar(f"{PERGUNTAS_NO_CHAT} Falta no chat: {'; '.join(faltas)}. Escreve-a antes de reabrir o seletor.")
 
 
 def negar(razao):
@@ -465,6 +493,65 @@ def contexto(evento, texto):
                      ensure_ascii=False))
 
 
+NAO_PERCEBI = ("Método — ele não percebeu uma pergunta (spec 059): guarda as respostas que deu às outras e "
+               "não as voltes a perguntar; reescreve só as que não percebeu, com o que se decide, o item pelo "
+               "nome, porque se decide agora e o efeito de cada opção, e volta a perguntar como na triagem "
+               "(lista no chat e seletor).")
+# 059: (o que ele escreve, a linha de contexto). Os padrões comparam-se normalizados, como palavras inteiras.
+DECIDE_TU = ("Método — ele deixou-te decidir (spec 059): nas perguntas a que disse «decide tu» vale a opção "
+             "recomendada, como decisão provisória: diz numa linha qual escolheste e põe-na em «Decisões "
+             "provisórias, a rever por ti» (na spec e no resumo da PR ou do lote). Conta como resposta dele: "
+             "não trava o modo seguido.")
+PEDIDOS = [(("não percebi", "não percebo", "não entendi", "não entendo", "explica melhor"), NAO_PERCEBI),
+           (("decide tu", "decides tu", "escolhe tu", "tu decides"), DECIDE_TU)]
+# 059: no UserPromptSubmit o «prompt» pode não ser dele (sub-agentes, outras sessões): então não há pedidos.
+NAO_E_DELE = ("<agent-message", "<task-notification>", "<cross-session-message", "[SYSTEM NOTIFICATION",
+              "<wake ", "<event source=", "<webhook-payload", "<child-session-event")
+
+
+def pedido_sem_negacao(padrao, texto):
+    """059: `padrao` em `texto` (ambos normalizados) como palavras inteiras, e não logo a seguir a «não»
+    («não decides tu» não é «decide tu»)."""
+    return any(texto[:m.start()].split()[-1:] != ["nao"]
+               for m in re.finditer(r"(?<!\w)" + re.escape(padrao) + r"(?!\w)", texto))
+
+
+def linhas_dos_pedidos(texto):
+    """059: as linhas de contexto dos pedidos que `texto` (já uma resposta dele) contém. Os de «decide
+    tu» não contam negados («não decides tu»)."""
+    if not isinstance(texto, str):
+        return []
+    texto = normalizar(texto)
+    return [linha for padroes, linha in PEDIDOS
+            if any((pedido_sem_negacao if linha is DECIDE_TU else tem)(normalizar(p), texto) for p in padroes)]
+
+
+def linhas_do_outra(entrada):
+    """059: as linhas dos pedidos escritos no «Outra» do seletor: só conta uma resposta que não é o
+    rótulo de nenhuma opção dessa pergunta. Sem `answers` (ou sem dict), nada."""
+    resposta = entrada.get("tool_response")
+    respostas = resposta.get("answers") if isinstance(resposta, dict) else None
+    if not isinstance(respostas, dict):
+        return []
+    questoes = (entrada.get("tool_input") or {}).get("questions") if isinstance(entrada.get("tool_input"), dict) else None
+    rotulos, multiplas = {}, set()
+    for q in questoes if isinstance(questoes, list) else []:
+        if isinstance(q, dict) and isinstance(q.get("question"), str) and isinstance(q.get("options"), list):
+            rotulos[q["question"]] = {rotulo_normalizado(o["label"]) for o in q["options"]
+                                      if isinstance(o, dict) and isinstance(o.get("label"), str)}
+            if q.get("multiSelect") is True:
+                multiplas.add(q["question"])
+    linhas = []
+    for pergunta, texto in respostas.items():
+        if not isinstance(texto, str):
+            continue
+        if pergunta in multiplas:  # a resposta são os rótulos escolhidos juntos por «, »: só o resto é texto livre
+            texto = ", ".join(p for p in texto.split(", ") if rotulo_normalizado(p) not in rotulos[pergunta])
+        if rotulo_normalizado(texto) not in rotulos.get(pergunta, ()):
+            linhas += [l for l in linhas_dos_pedidos(texto) if l not in linhas]
+    return linhas
+
+
 def responde_no_chat(entrada):
     """025 US3: a mensagem que ele está a mandar responde a um seletor que ficou fechado?
     O transcript pode já a ter (a última mensagem dele) ou ainda não (a pergunta à espera)."""
@@ -472,24 +559,58 @@ def responde_no_chat(entrada):
     return espera or ultima is not None and ultima == " ".join((entrada.get("prompt") or "").split())
 
 
+def seletor_no_ultimo_turno(transcript, prompt):
+    """059: o último turno do Claude (desde a mensagem dele anterior à atual) abriu um AskUserQuestion
+    (respondido, fechado ou recusado: conta qualquer tool_use com esse nome)? O transcript pode já ter a
+    mensagem atual (a última mensagem dele) ou ainda não: como em responde_no_chat."""
+    atual = anterior = False
+    ultima = None
+    with open(transcript, encoding="utf-8", errors="replace") as f:
+        for linha in f:
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if ES.mensagem_humana(d):
+                texto = " ".join(ES.texto_humano(d).split())
+                if not texto.startswith(INTERRUPCAO):
+                    ultima, anterior, atual = texto, atual, False
+            elif any(b.get("name") == "AskUserQuestion" for b in ES.blocos(d, "tool_use")):
+                atual = True
+    return anterior if ultima is not None and ultima == " ".join((prompt or "").split()) else atual
+
+
 def a_cada_mensagem(entrada):
     """004 US2: a linha «Método — …» com a fase e o passo seguinte. 025 US3: se a mensagem
     responde no chat a um seletor fechado, também o lembrete da triagem e como a ler."""
     estado = estado_atual(entrada)
-    if estado is None:
+    prompt = entrada.get("prompt")
+    if estado is None:  # 059: sem transcript legível não há pedidos (não se sabe se houve pergunta)
         return
+    pedidos = []
+    if isinstance(prompt, str) and not any(m in prompt for m in NAO_E_DELE):
+        try:  # 059: os pedidos só contam depois de perguntas
+            if seletor_no_ultimo_turno(entrada.get("transcript_path") or "", prompt):
+                pedidos = linhas_dos_pedidos(prompt)
+        except OSError:
+            pass
     modo = modo_da_sessao(entrada)
     linhas = [linha_do_metodo(estado, modo)]
     if responde_no_chat(entrada):
         linhas += [RESPOSTAS_SEGUIDO if modo == "seguido" else RESPOSTAS] if estado == "💡 triagem" else []
         linhas.append(NO_CHAT)
-    contexto("UserPromptSubmit", "\n".join(linhas))
+    contexto("UserPromptSubmit", "\n".join(linhas + pedidos))
 
 
 def depois_das_respostas(entrada):
-    """004 US3: na triagem, depois das respostas no seletor, spec e não código."""
+    """004 US3: na triagem, depois das respostas no seletor, spec e não código. 059 US2: e, em
+    qualquer estado, o que fazer se ele escreveu «não percebi» no «Outra»."""
+    linhas = []
     if estado_atual(entrada) == "💡 triagem":
-        contexto("PostToolUse", RESPOSTAS_SEGUIDO if modo_da_sessao(entrada) == "seguido" else RESPOSTAS)
+        linhas.append(RESPOSTAS_SEGUIDO if modo_da_sessao(entrada) == "seguido" else RESPOSTAS)
+    linhas += linhas_do_outra(entrada)
+    if linhas:
+        contexto("PostToolUse", "\n".join(linhas))
 
 RAZAO_PERGUNTA_SOLTA = ("Acabaste a resposta com uma pergunta em texto livre. As perguntas a ele vão como na "
                         "triagem (spec 025 e 056): primeiro a lista numerada no chat (1., 2.; opções 1a, 1b; "

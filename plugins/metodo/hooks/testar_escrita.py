@@ -212,5 +212,27 @@ class FluxoPadrao(unittest.TestCase):
             self.assertLessEqual(len(linha), 160)
 
 
+class PerguntaQueSePercebe(unittest.TestCase):
+    """Spec 059 US1: cada pergunta diz porque se decide agora e aceita «não percebi» e «decide tu»."""
+
+    def test_o_guia_diz_o_que_cada_pergunta_leva_e_como_responder(self):
+        texto = ler(GUIA)
+        for frase in ("porque se decide agora", "não percebi", "decide tu", "Decisões provisórias"):
+            self.assertIn(frase, texto)
+        self.assertLessEqual(len(texto.splitlines()), 30)
+
+    def test_o_pr_diz_o_que_cada_pergunta_leva_e_como_se_leem_as_respostas(self):
+        texto = ler(os.path.join(SKILLS, "pr", "SKILL.md"))
+        for frase in ("porque se decide agora", "não percebi", "decide tu",
+                      "Decisões provisórias, a rever por ti", "059"):
+            self.assertIn(frase, texto)
+        self.assertIn("«não percebi a 2» ou «decide tu»", texto)
+
+    def test_a_ideia_diz_que_decide_tu_e_resposta_dele(self):
+        texto = ler(os.path.join(SKILLS, "ideia", "SKILL.md"))
+        self.assertIn("decide tu", texto)
+        self.assertIn("059", texto)
+
+
 if __name__ == "__main__":
     unittest.main()
