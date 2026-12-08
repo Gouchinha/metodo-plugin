@@ -372,8 +372,8 @@ Podes responder no seletor ou aqui, por exemplo «1a, 2b»; «não percebi a 2»
 
 Logo a seguir abre-se o seletor com as mesmas perguntas e opções, pela mesma
 ordem: a lista não o substitui. Com vários blocos seguidos, cada um vem
-listado antes do seu seletor. Um hook do plugin recusa o seletor se a lista
-não estiver no chat.
+listado antes do seu seletor. O seletor abre sempre; se a lista não
+estiver no chat, um hook do plugin junta um lembrete.
 
 Se ele fechar o seletor e responder no chat, essa resposta vale como a do
 seletor: lê-se «1a, 2c» como as opções e o texto livre como «Other».

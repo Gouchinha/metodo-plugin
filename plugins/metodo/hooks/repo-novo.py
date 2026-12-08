@@ -133,6 +133,12 @@ jobs:
           echo "Tag $versao criada em ${alvo:0:7}."
 """
 
+# #288: o modo automático recusava às vezes mudar o título da sessão (o
+# `set_session_title`); a regra de permissão é o remédio que a própria recusa propõe.
+# Só esta: o hook aprende o nome do próprio set_session_title, sem regra de Bash.
+# O .claude/settings.json do claude-kit leva o mesmo.
+PERMISSOES_DO_NOME = {"allow": ["mcp__claude-code-remote__set_session_title"]}
+
 STOP = {"Stop": [{"hooks": [{
     "type": "command",
     "command": '"$CLAUDE_PROJECT_DIR"/scripts/verificar-fim.sh',
@@ -332,6 +338,7 @@ def base(args):
         "extraKnownMarketplaces": {"gouchinha": {"source": {
             "source": "github", "repo": "Gouchinha/claude-kit"}}},
         "enabledPlugins": {"metodo@gouchinha": True},
+        "permissions": PERMISSOES_DO_NOME,
     }
     if not com_stop_no_plugin:
         settings["hooks"] = STOP

@@ -7,6 +7,7 @@ plugin de brincar (com ou sem o `verificar-fim.sh` nos hooks, spec 036).
 
 Correr: python3 -m unittest discover -s plugins/metodo/hooks -p 'testar_*.py'
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -134,6 +135,20 @@ class FicheirosDaBase(Base):
         self.assertEqual(s["extraKnownMarketplaces"]["gouchinha"]["source"],
                          {"source": "github", "repo": "Gouchinha/claude-kit"})
         self.assertEqual(s["enabledPlugins"], {"metodo@gouchinha": True})
+
+    def test_settings_traz_as_permissoes_do_nome_da_sessao(self):
+        # #288: o modo automático recusava mudar o título da sessão.
+        self.base()
+        permissoes = self.json(".claude", "settings.json")["permissions"]
+        self.assertEqual(permissoes["allow"], ["mcp__claude-code-remote__set_session_title"])
+
+    def test_settings_do_proprio_kit_traz_as_mesmas_permissoes(self):
+        spec = importlib.util.spec_from_file_location("repo_novo_sob_teste", SCRIPT)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        with open(os.path.join(RAIZ_DO_KIT, ".claude", "settings.json")) as f:
+            do_kit = json.load(f)
+        self.assertEqual(do_kit["permissions"], modulo.PERMISSOES_DO_NOME)
 
     def test_sem_036_o_stop_aponta_para_a_copia_em_scripts(self):
         self.base()

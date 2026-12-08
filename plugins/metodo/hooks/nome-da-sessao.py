@@ -25,11 +25,15 @@ em maiúsculas — ÁS, MONEY, GYM… — e numera se já houver outra viva com 
   isso o número (SKILL, SKILL 2…) não se decide pelo disco: o hook não reserva nem põe título,
   pede ao Claude, em additionalContext, que veja os títulos das sessões vivas
   (mcp__claude-code-remote__list_sessions, mine: true), escolha o primeiro número livre,
-  chame set_session_title e diga o nome que ficou com `estado-da-sessao.py --nome "<nome>"`,
-  que faz a reserva (a mesma do lançador, spec 035 US5) e deixa os estados chegarem ao título.
+  chame set_session_title; o PostToolUse desse set_session_title (estado-da-sessao.py) faz a
+  reserva (a mesma do lançador, spec 035 US5) e deixa os estados chegarem ao título (#288).
   Uma sessão lançada pelo /metodo:lancador (linha «Nome da sessão: «…»» na primeira mensagem)
   fica com o nome do lançador: o pedido diz ao Claude para não fazer nada disto nesse caso.
   Um título dado à mão (session_title na entrada) nunca é substituído.
+  Este pedido depende de uma regra de permissão (#288): sem ela o modo automático recusa às
+  vezes o set_session_title, e o nome não chega à app. A regra (só o set_session_title) está no
+  .claude/settings.json do repo (e o repo-novo põe-na nos repos novos); os outros repos
+  precisam da mesma.
 
 - Resume com título (spec 043): não dá nome novo, mas refaz a reserva que se perdeu, a partir do
   nome que o estado-da-sessao.py guardou no estado da sessão
@@ -171,7 +175,6 @@ def na_nuvem():
 def pedido_para_a_nuvem(base):
     """O pedido ao Claude para dar o nome da regra a uma sessão de nuvem: o número livre
     só se vê nos títulos das sessões vivas, que o hook não lê."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estado-da-sessao.py")
     return (
         f'Nome desta sessão pela regra dos nomes: "{base}", com número se já houver outra viva '
         f'("{base} 2", "{base} 3"…). Se a primeira mensagem dele tiver uma linha, sozinha, '
@@ -188,8 +191,6 @@ def pedido_para_a_nuvem(base):
         "maiúsculas e acentos; "
         f'3) escolhe o primeiro livre de "{base}", "{base} 2", "{base} 3"…; '
         "4) chama mcp__claude-code-remote__set_session_title com esse session_id e esse nome; "
-        f'5) corre no Bash `python3 "{script}" --nome "<o nome>"`, para o hook guardar o nome e '
-        "os estados (PR aberta, CI…) passarem a chegar ao título. "
         "Se alguma chamada falhar, desiste em silêncio. Se ele mudar o nome à mão depois, não o voltes a mudar."
     )
 

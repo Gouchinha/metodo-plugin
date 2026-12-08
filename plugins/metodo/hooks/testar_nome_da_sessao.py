@@ -279,8 +279,10 @@ class NomeDaSessao(unittest.TestCase):
         self.assertNotIn("sessionTitle", saida)  # o número só se vê nos títulos das sessões vivas
         pedido = saida["additionalContext"]
         for parte in ('"MONEY"', '"MONEY 2"', "list_sessions", "mine: true", "set_session_title",
-                      "get_session", "Nome da sessão: «…»", "--nome", "estado-da-sessao.py", "primeiro emoji ou símbolo", "📦 🧩 ⏩ ⏸"):
+                      "get_session", "Nome da sessão: «…»", "primeiro emoji ou símbolo", "📦 🧩 ⏩ ⏸"):
             self.assertIn(parte, pedido)
+        self.assertNotIn("--nome", pedido)  # #288: o hook aprende o nome do próprio set_session_title
+        self.assertNotIn("Bash", pedido)
         self.assertFalse(os.path.exists(self.estado))
 
     def test_na_nuvem_com_registo_de_sessoes_o_numero_nao_se_decide_pelo_disco(self):
@@ -293,7 +295,7 @@ class NomeDaSessao(unittest.TestCase):
         with open(self.estado, "w") as f:
             f.write("{}")
         saida = self.nuvem(f"{self.repos}/moneymanager")
-        self.assertIn("--nome", saida["additionalContext"])
+        self.assertNotIn("--nome", saida["additionalContext"])
         self.assertNotIn("sessionTitle", saida)
         with open(self.estado) as f:
             self.assertEqual(json.load(f), {})

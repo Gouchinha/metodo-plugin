@@ -577,11 +577,13 @@ LISTA = """Antes do seletor, as perguntas:
 Podes responder no seletor ou aqui, por exemplo «1a, 2b»."""
 
 RECUSA = ("Escreve primeiro no chat as perguntas deste bloco (1., 2.; opções 1a, 1b; recomendada marcada; "
-          "uma linha por opção) e depois abre o seletor com as mesmas.")
+          "uma linha por opção) e depois abre o seletor com as mesmas.")  # o texto antigo da recusa, ainda nos transcripts
+LEMBRETE = "Não vi no chat a lista deste seletor (falta: "
 
 
 class PerguntasNoChat(Base):
-    """025 US2: o AskUserQuestion é recusado se as perguntas não estão escritas no chat antes."""
+    """025 US2: o AskUserQuestion nunca é recusado; se as perguntas não estão escritas no chat antes,
+    o seletor abre e vai um lembrete no contexto (decisão dele, 2026-12-08)."""
 
     def perguntar(self, *partes, entrada_da_ferramenta=PERGUNTAS, extra=None, transcript=True):
         entrada = {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.repo,
@@ -592,10 +594,12 @@ class PerguntasNoChat(Base):
         if saida is None:
             return None
         h = saida["hookSpecificOutput"]
-        self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "deny"))
-        self.razao = h["permissionDecisionReason"]  # a razão inteira, com o que falta
-        self.assertTrue(self.razao.startswith(RECUSA), self.razao)
-        return RECUSA
+        self.assertEqual(h["hookEventName"], "PreToolUse")
+        self.assertNotIn("permissionDecision", h, h)  # nunca recusa o seletor
+        self.assertNotIn("permissionDecisionReason", h, h)
+        self.razao = h["additionalContext"]  # o lembrete inteiro, com o que falta
+        self.assertTrue(self.razao.startswith(LEMBRETE), self.razao)
+        return LEMBRETE
 
     def test_lista_completa_passa_sem_juntar_nada(self):
         self.assertIsNone(self.perguntar(escrito(LISTA)))
@@ -611,7 +615,7 @@ class PerguntasNoChat(Base):
         self.assertIsNone(self.perguntar(escrito(LISTA[:metade]), chamada("Bash", {"command": "ls"}),
                                          escrito(LISTA[metade:])))
 
-    def test_a_recusa_diz_o_que_falta(self):
+    def test_o_lembrete_diz_o_que_falta(self):
         self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem").replace("Num ficheiro", "Noutro")))
         self.assertIn("a pergunta 2 («Quem pode responder no…»)", self.razao)
         self.assertIn("a opção 1b («Num ficheiro»)", self.razao)
@@ -643,36 +647,37 @@ class PerguntasNoChat(Base):
                                          escrito("1. Avançamos já com isto?\n- 1a. Sim\n- 1b. Não"),
                                          entrada_da_ferramenta=outro))
 
-    def test_resumo_em_prosa_depois_da_recusa_recusa_outra_vez(self):
+    def test_resumo_em_prosa_depois_de_uma_recusa_antiga_da_lembrete(self):
         # caso real da #200: depois da recusa o Claude escreveu só uma frase de resumo e reabriu o mesmo bloco
         resumo = "As perguntas de escolha vão no formato do seletor: a linha de folga, o servidor e o custo estimado."
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True), escrito(resumo)),
-                         RECUSA)
-        self.assertIn("um resumo não chega", self.razao.lower())
-        self.assertIn("1a", self.razao)
+                         LEMBRETE)
+        self.assertIn("a pergunta 1", self.razao)
+        self.assertIn("a opção 1a", self.razao)
 
-    def test_lista_com_marcadores_e_rotulos_reescritos_depois_da_recusa_passa(self):
-        reescrita = "1. Outra pergunta?\n  - 1a. Outro rótulo\n  * **1b.** Mais um\n2) Outra ainda?\n- 2a. X\n- 2b. Y"
-        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                         escrito(reescrita)))
+    def test_lista_de_antes_de_uma_recusa_antiga_conta(self):
+        # sem modo tolerante: a lista completa escrita neste turno conta, onde quer que esteja
+        self.assertIsNone(self.perguntar(escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                         escrito("Resumo em prosa.")))
 
-    def test_lista_so_antes_da_recusa_nao_conta_para_a_tolerante(self):
-        # a lista completa foi escrita antes da recusa; depois dela só há um resumo
-        self.assertEqual(self.perguntar(escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        escrito("Resumo em prosa.")), RECUSA)
+    def test_recusas_antigas_no_turno_nao_desligam_o_lembrete(self):
+        self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        escrito("Um resumo."),
+                                        chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
+                                        escrito("Outro resumo.")), LEMBRETE)
 
-    def test_duas_recusas_no_turno_e_resumo_outra_vez_passa(self):
-        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                         escrito("Um resumo."),
-                                         chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                         escrito("Outro resumo.")))
+    def test_lembrete_diz_para_nao_reabrir_e_para_escrever_a_lista_a_seguir(self):
+        self.perguntar(escrito("Decidimos isto já, no seletor."))
+        self.assertIn("Se não a escreveste, escreve-a antes do próximo seletor", self.razao)
+        self.assertIn("não reabras este", self.razao)
+        self.assertIn("(1., 1a…)", self.razao)
 
     def test_depois_de_uma_resposta_a_guarda_volta_a_armar(self):
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"), escrito("Vou ver o estado do repo.")), RECUSA)
+                                        chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"), escrito("Vou ver o estado do repo.")), LEMBRETE)
 
-    def test_prosa_sem_lista_recusa_com_a_razao(self):
-        self.assertEqual(self.perguntar(escrito("Decidimos isto já, no seletor.")), RECUSA)
+    def test_prosa_sem_lista_da_lembrete_com_a_razao(self):
+        self.assertEqual(self.perguntar(escrito("Decidimos isto já, no seletor.")), LEMBRETE)
 
     def test_sem_texto_visivel_nenhum_passa(self):
         # #283: sem texto visível, a guarda não vê o que se escreveu e não pode recusar por isso
@@ -683,9 +688,9 @@ class PerguntasNoChat(Base):
         # seletor, ainda não estava no transcript quando o hook correu; era recusada com «Falta no chat: 1., 1a, 1b»
         self.assertIsNone(self.perguntar(escrito("Vou ver o estado do repo."), chamada("Bash", {"command": "ls"})))
 
-    def test_prosa_no_mesmo_passo_do_seletor_recusa(self):
+    def test_prosa_no_mesmo_passo_do_seletor_da_lembrete(self):
         self.assertEqual(self.perguntar(escrito("Já está."), chamada("Bash", {"command": "ls"}),
-                                        escrito("Agora decides tu no seletor.")), RECUSA)
+                                        escrito("Agora decides tu no seletor.")), LEMBRETE)
 
     def test_a_recusa_nao_ensina_a_repetir_a_mesma_pergunta(self):
         # #283: «A próxima tentativa passa» levava a reabrir o mesmo seletor sem escrever nada
@@ -694,50 +699,37 @@ class PerguntasNoChat(Base):
         self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True), escrito("Um resumo."))
         self.assertNotIn("próxima tentativa", self.razao.lower())
 
-    def test_falta_uma_pergunta_recusa(self):
-        self.assertEqual(self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem"))), RECUSA)
+    def test_falta_uma_pergunta_da_lembrete(self):
+        self.assertEqual(self.perguntar(escrito(LISTA.replace("Quem pode responder", "Quem"))), LEMBRETE)
 
-    def test_falta_uma_opcao_recusa(self):
-        self.assertEqual(self.perguntar(escrito(LISTA.replace("Num ficheiro", "Noutro sítio"))), RECUSA)
+    def test_falta_uma_opcao_da_lembrete(self):
+        self.assertEqual(self.perguntar(escrito(LISTA.replace("Num ficheiro", "Noutro sítio"))), LEMBRETE)
 
     def test_lista_de_antes_da_ultima_mensagem_dele_nao_conta(self):
-        self.assertEqual(self.perguntar(escrito(LISTA), humano("e agora?"), escrito("Vou ver o estado do repo.")), RECUSA)
+        self.assertEqual(self.perguntar(escrito(LISTA), humano("e agora?"), escrito("Vou ver o estado do repo.")), LEMBRETE)
 
     def test_so_conta_o_texto_visivel_nao_o_pensamento(self):
-        self.assertEqual(self.perguntar(pensado(LISTA), escrito("Vou ver o estado do repo.")), RECUSA)
+        self.assertEqual(self.perguntar(pensado(LISTA), escrito("Vou ver o estado do repo.")), LEMBRETE)
 
     def test_texto_dentro_de_um_resultado_de_ferramenta_nao_conta(self):
-        self.assertEqual(self.perguntar(chamada("Bash", {"command": "cat lista.md"}, LISTA), escrito("Vou ver o estado do repo.")), RECUSA)
+        self.assertEqual(self.perguntar(chamada("Bash", {"command": "cat lista.md"}, LISTA), escrito("Vou ver o estado do repo.")), LEMBRETE)
 
-    def test_recusa_so_uma_vez_por_turno(self):
-        # o texto visível às vezes fica no transcript como bloco de pensamento vazio, e o hook não o vê:
-        # recusa uma vez e diz o formato; a segunda tentativa no mesmo turno passa, para não entrar em ciclo
-        recusada = chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True)
-        self.assertIsNone(self.perguntar(recusada))
-        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, [{"type": "text", "text": RECUSA}],
-                                                 erro=True)))
-
-    def test_recusa_de_um_turno_anterior_nao_conta(self):
+    def test_recusa_de_um_turno_anterior_nao_muda_nada(self):
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        humano("outra coisa"), escrito("Vou ver o estado do repo.")), RECUSA)
+                                        humano("outra coisa"), escrito("Vou ver o estado do repo.")), LEMBRETE)
 
-    def test_segunda_tentativa_passa_qualquer_que_seja_o_texto_do_erro(self):
-        # o formato do tool_result de uma recusa não está garantido: basta um erro deste bloco neste turno
-        self.assertIsNone(self.perguntar(chamada("AskUserQuestion", PERGUNTAS,
-                                                 "PreToolUse:AskUserQuestion hook error", erro=True)))
-
-    def test_recusa_de_outro_bloco_nao_deixa_passar_este(self):
+    def test_lista_de_outro_bloco_nao_conta_para_este(self):
         outro = {"questions": [{"question": "Avançamos já com isto?", "header": "Já", "multiSelect": False,
                                 "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
                                         escrito(LISTA), chamada("AskUserQuestion", PERGUNTAS, "1a, 2b"),
-                                        escrito("Vou ver o estado do repo."), entrada_da_ferramenta=outro), RECUSA)
+                                        escrito("Vou ver o estado do repo."), entrada_da_ferramenta=outro), LEMBRETE)
 
     def test_rotulos_curtos_nao_casam_dentro_de_outras_palavras(self):
         sim_nao = {"questions": [{"question": "Faz sentido assim?", "header": "S", "multiSelect": False,
                                   "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
         self.assertEqual(self.perguntar(escrito("Faz sentido assim? Não sei, é simples."),
-                                        entrada_da_ferramenta=sim_nao), RECUSA)
+                                        entrada_da_ferramenta=sim_nao), LEMBRETE)
         self.assertIsNone(self.perguntar(escrito("1. Faz sentido assim?\n- **1a.** Sim (recomendada) — a\n"
                                                  "- 1b) Não — b\n\nResponde aqui ou no seletor («1a»)."),
                                          entrada_da_ferramenta=sim_nao))
@@ -746,7 +738,7 @@ class PerguntasNoChat(Base):
         sim_nao = {"questions": [{"question": "Faz sentido assim?", "header": "S", "multiSelect": False,
                                   "options": [{"label": "Sim", "description": "a"}, {"label": "Não", "description": "b"}]}]}
         self.assertEqual(self.perguntar(escrito("1. Faz sentido assim?\n- 1a. Simples demais\n- 1b. Não — b"),
-                                        entrada_da_ferramenta=sim_nao), RECUSA)
+                                        entrada_da_ferramenta=sim_nao), LEMBRETE)
 
     def test_lista_vertical_com_negrito_passa(self):
         # #265: o formato pedido — número e pergunta a negrito, cada opção na sua linha por baixo
@@ -759,23 +751,23 @@ class PerguntasNoChat(Base):
                     "Podes responder no seletor ou aqui, por exemplo «1a, 2b».")
         self.assertIsNone(self.perguntar(escrito(vertical)))
 
-    def test_paragrafo_corrido_com_as_opcoes_na_mesma_linha_recusa(self):
+    def test_paragrafo_corrido_com_as_opcoes_na_mesma_linha_da_lembrete(self):
         # #265: caso real (taskmanager, «Perguntando #386») — as perguntas e as opções numa só frase
         corrido = ("Antes de avançar: 1. Onde guardamos as respostas ditadas? 1a. No transcript (recomendada), "
                    "1b. Num ficheiro; 2. Quem pode responder no chat? 2a. Só ele, 2b. Qualquer um. "
                    "Responde no seletor ou aqui.")
-        self.assertEqual(self.perguntar(escrito(corrido)), RECUSA)
+        self.assertEqual(self.perguntar(escrito(corrido)), LEMBRETE)
         self.assertIn("1b", self.razao)
 
-    def test_paragrafo_corrido_depois_da_recusa_recusa_outra_vez(self):
+    def test_paragrafo_corrido_depois_de_uma_recusa_antiga_da_lembrete(self):
         corrido = ("1. Onde guardamos as respostas ditadas? 1a. No transcript, 1b. Num ficheiro. "
                    "2. Quem pode responder no chat? 2a. Só ele, 2b. Qualquer um.")
         self.assertEqual(self.perguntar(chamada("AskUserQuestion", PERGUNTAS, RECUSA, erro=True),
-                                        escrito(corrido)), RECUSA)
+                                        escrito(corrido)), LEMBRETE)
 
     def test_opcao_tem_de_estar_na_linha_do_seu_marcador(self):
         self.assertEqual(self.perguntar(escrito(LISTA.replace("1b. Num ficheiro", "1b. Outro").replace(
-            "2b. Qualquer um", "2b. Qualquer um, Num ficheiro"))), RECUSA)
+            "2b. Qualquer um", "2b. Qualquer um, Num ficheiro"))), LEMBRETE)
 
     def test_transcript_ilegivel_passa(self):
         self.assertIsNone(self.perguntar(transcript=False))

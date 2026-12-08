@@ -81,7 +81,7 @@
 		],
 		"PostToolUse": [
 			{
-				"matcher": "Bash|Skill|Agent|mcp__.*pull_request|mcp__.*send_message",
+				"matcher": "Bash|Skill|Agent|mcp__.*pull_request|mcp__.*send_message|mcp__.*set_session_title",
 				"hooks": [
 					{
 						"type": "command",

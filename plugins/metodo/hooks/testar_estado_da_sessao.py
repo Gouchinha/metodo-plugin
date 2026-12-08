@@ -915,7 +915,8 @@ class Hook(Base):
         self.assertTrue(post)
         self.assertFalse(any("AskUserQuestion" in m for m in post))
         # 020: o Write/Edit numa spec já não muda nada; Skill, Bash e o MCP de PRs sim
-        self.assertEqual(set(post[0]), {"Bash", "Skill", "Agent", "mcp__.*pull_request", "mcp__.*send_message"})
+        self.assertEqual(set(post[0]), {"Bash", "Skill", "Agent", "mcp__.*pull_request", "mcp__.*send_message",
+                                    "mcp__.*set_session_title"})
 
     # --- --us na linha de comando ---
 
@@ -2380,6 +2381,7 @@ class Nuvem035(unittest.TestCase):
         self.env.pop("CLAUDE_CODE_ENVIRONMENT_KIND")
         self.env.update(CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE="cloud_default")
 
+    modulo = Hook.modulo
     reservar = Hook.reservar
     sem_gh_pr = Hook.sem_gh_pr
     prs = Hook.prs
@@ -2488,16 +2490,75 @@ class Nuvem035(unittest.TestCase):
         self.nome_declarado('python3 /x/estado-da-sessao.py --nome "SKILL"')
         self.assertEqual(self.reservas(), {})
 
+    # --- #288: o nome vem do próprio set_session_title, sem regra de Bash para o --nome
+    TITULO_MCP = "mcp__claude-code-remote__set_session_title"
+
+    def titulo_posto(self, titulo, sessao_do_mcp="session_ABC", resposta=None, sessao="s1"):
+        return self.correr({"hook_event_name": "PostToolUse", "session_id": sessao,
+                            "transcript_path": self.transcript([]), "cwd": self.repo,
+                            "tool_name": self.TITULO_MCP,
+                            "tool_input": {"session_id": sessao_do_mcp, "title": titulo},
+                            "tool_response": resposta if resposta is not None else {"ok": True}})
+
+    def test_288_set_session_title_desta_sessao_sem_reserva_guarda_o_nome(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.titulo_posto("SKILL 2")
+        self.assertEqual(self.reservas()["s1"]["nome"], "SKILL 2")
+        self.assertNotIn("lancada", self.reservas()["s1"])
+
+    def test_288_o_nome_guardado_nao_leva_o_estado_o_simbolo_nem_a_letra(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.titulo_posto("Nomes das sessões na app 🔨 US1/2 ⏩ H")
+        self.assertEqual(self.reservas()["s1"]["nome"], "Nomes das sessões na app")
+        self.titulo_posto("Outro 🔵 PR aberto", sessao="s2")
+        self.assertEqual(self.reservas()["s2"]["nome"], "Outro")
+
+    def test_288_set_session_title_de_outra_sessao_nao_guarda(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.titulo_posto("SKILL 2", sessao_do_mcp="session_OUTRA")
+        self.assertEqual(self.reservas(), {})
+
+    def test_288_sem_o_id_da_sessao_no_ambiente_nao_faz_nada(self):
+        self.env.pop("CLAUDE_CODE_REMOTE_SESSION_ID", None)
+        self.titulo_posto("SKILL 2")
+        self.assertEqual(self.reservas(), {})
+
+    def test_288_set_session_title_fora_da_nuvem_nao_guarda(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.env["CLAUDE_CODE_ENVIRONMENT_KIND"] = "bridge"
+        self.titulo_posto("SKILL 2")
+        self.assertEqual(self.reservas(), {})
+
+    def test_288_set_session_title_com_reserva_nao_mexe(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.nome_declarado('python3 /x/estado-da-sessao.py --nome "SKILL"')
+        self.titulo_posto("Outro nome")
+        self.assertEqual(self.reservas()["s1"]["nome"], "SKILL")
+
+    def test_288_set_session_title_com_erro_no_resultado_nao_guarda(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.titulo_posto("SKILL 2", resposta={"is_error": True, "content": "falhou"})
+        self.assertEqual(self.reservas(), {})
+
+    def test_288_set_session_title_do_lancador_nao_mexe_no_nome_do_lancador(self):
+        self.env["CLAUDE_CODE_REMOTE_SESSION_ID"] = "cse_ABC"
+        self.mensagem([], prompt=self.PROMPT)
+        self.titulo_posto("Outro nome")
+        self.assertEqual(self.reservas()["s1"]["nome"], self.NOME)
+
+    def test_288_o_pedido_do_lancador_sem_nome_ja_nao_pede_o_nome(self):
+        self.assertNotIn("--nome", self.modulo().pedido_lancador_sem_nome())
+
     # --- #181: o lançador na nuvem sem reserva (contentor novo): o título ganha « LANÇADOR» pelo pedido
     LANCAR = 'python3 "/x/hooks/estado-da-sessao.py" --lancador'
 
     def test_lancador_sem_reserva_pede_o_titulo_e_o_nome(self):
         saida = self.nome_declarado(self.LANCAR)
         pedido = saida.get("additionalContext", "")
-        for parte in ("LANÇADOR", "set_session_title", "get_session", "--nome"):
+        for parte in ("LANÇADOR", "set_session_title", "get_session"):
             self.assertIn(parte, pedido)
-        self.assertIn(HOOK, pedido)  # o caminho absoluto do script
-        self.assertEqual(self.reservas(), {})  # a reserva só nasce do --nome que o Claude corre a seguir
+        self.assertNotIn("--nome", pedido)  # #288
+        self.assertEqual(self.reservas(), {})  # a reserva só nasce do set_session_title a seguir
 
     def test_lancador_com_reserva_na_nuvem_segue_o_caminho_de_sempre(self):
         self.nome_declarado('python3 /x/estado-da-sessao.py --nome "SKILL"')
@@ -2527,8 +2588,9 @@ class Nuvem035(unittest.TestCase):
     def test_057_lancador_no_transcript_sem_reserva_pede_o_nome(self):
         saida = self.mensagem(self.lancador_corrido(), titulo="Lançador para claudekit")
         pedido = saida.get("additionalContext", "")
-        for parte in ("LANÇADOR", "--nome", "set_session_title", HOOK):
+        for parte in ("LANÇADOR", "set_session_title"):
             self.assertIn(parte, pedido)
+        self.assertNotIn("--nome", pedido)  # #288
         self.assertEqual(self.reservas(), {})  # a reserva só nasce do --nome que o Claude corre a seguir
 
     def test_057_o_pedido_so_sai_uma_vez_por_contentor(self):

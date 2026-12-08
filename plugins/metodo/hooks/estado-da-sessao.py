@@ -96,20 +96,23 @@ mão), por isso o nome de antes fica livre logo e a primeira sessão que o
 lançador cria fica com ele (pedido dele, 2026-10-09). O título com o nome de antes continua a ser da
 regra, no CLI e em todos os pedidos à app, até passar a LANÇADOR.
 Na nuvem sem reserva (contentor novo: o ~/.claude é efémero), o hook não sabe o nome: o pedido que
-devolve manda pôr « LANÇADOR» ao título que lá está e correr o --nome com ele, que guarda o nome (#181).
+devolve manda pôr « LANÇADOR» ao título que lá está; o hook guarda o nome a partir dessa chamada (#181, #288).
 Esse pedido sai também num UserPromptSubmit (spec 057): na nuvem, sem reserva, com um --lancador já
 corrido no transcript, uma vez por contentor (marca `pedido_lancador` no estado da sessão) — assim o
 lançador recupera o nome depois de o contentor ser trocado.
 
-`estado-da-sessao.py --nome "<nome>"` (só na nuvem): o Claude corre-o depois de pôr, com o
-set_session_title, o nome da regra numa sessão de nuvem aberta à mão (o pedido vem do
-nome-da-sessao.py, que na nuvem não decide o número: o registo só tem as sessões do contentor).
-O PostToolUse desse Bash cria a reserva com esse nome, e daí em diante o estado chega ao título
-como no servidor. Uma reserva já trocada pelo lançador não se mexe.
+O nome da regra numa sessão de nuvem aberta à mão (#288): o pedido vem do nome-da-sessao.py, que na
+nuvem não decide o número (o registo só tem as sessões do contentor), e o Claude põe o título com o
+set_session_title. O PostToolUse desse set_session_title cria a reserva com o título sem estado,
+símbolo nem letra, só na nuvem, só se o session_id é o desta sessão (CLAUDE_CODE_REMOTE_SESSION_ID,
+`cse_<X>`, contra o `session_<X>` do MCP), sem erro, e só se a sessão ainda não tem reserva. Daí em
+diante o estado chega ao título como no servidor. Uma reserva já trocada pelo lançador não se mexe.
+`estado-da-sessao.py --nome "<nome>"` (só na nuvem) continua a funcionar, por compatibilidade, mas
+os pedidos já não o pedem: era preciso uma regra de Bash larga demais para o deixar correr.
 
 Na nuvem (spec 035) "na app" também conta: as sessões de nuvem não têm
 CLAUDE_CODE_ENVIRONMENT_KIND (têm CLAUDE_CODE_REMOTE=true) nem o registo de sessões do
-servidor; a reserva nasce do --nome (acima) ou da linha do lançador (abaixo), e daí em diante
+servidor; a reserva nasce do set_session_title (acima) ou da linha do lançador (abaixo), e daí em diante
 o estado chega ao título como no servidor.
 
 Sessão lançada (spec 041): o /metodo:lancador põe no prompt de cada sessão
@@ -1062,8 +1065,7 @@ def pedido_lancador(antes, novo):
 
 def pedido_lancador_sem_nome():
     """#181, só na nuvem: sem reserva (o contentor é efémero) o hook não sabe o nome; pede ao Claude
-    que ponha « LANÇADOR» ao título que lá está e que o guarde com o --nome."""
-    script = os.path.abspath(__file__)
+    que ponha « LANÇADOR» ao título que lá está; o hook guarda o nome a partir dessa chamada (#288)."""
     estados_texto = ", ".join((*FASES_FIXAS, "🔨 US<n>/<m>", *ESTADOS_PR, ESTADO_ARQUIVAR, *ESTADOS_ANTIGOS))
     return (
         f'Esta sessão passou a lançador, mas o hook não tem o nome dela. Lê o título atual com '
@@ -1071,8 +1073,8 @@ def pedido_lancador_sem_nome():
         f"estado no fim ({estados_texto}), ou um símbolo do modo (⏩ ou ⏸) ou a letra do lote (uma ou duas "
         "maiúsculas no fim do título, a seguir ao nome, ao estado ou ao símbolo do modo, numa sessão de lote), tira-os: o nome é o que vem antes deles. Se o nome não acabar "
         f'já em " {SUFIXO_LANCADOR}", muda o título com set_session_title para "<o nome> {SUFIXO_LANCADOR}". '
-        f'Depois corre no Bash `python3 "{script}" --nome "<o título novo, sem estado>"`, para o hook '
-        "guardar o nome e os estados passarem a chegar ao título. Não o menciones na resposta."
+        "O hook guarda o nome a partir dessa chamada e os estados passam a chegar ao título. "
+        "Não o menciones na resposta."
     )
 
 
@@ -1150,9 +1152,59 @@ def tornar_nome(sess, nome):
     return nome
 
 
+def nome_do_titulo(titulo):
+    """O nome da regra que um título leva: sem a letra do lote, o símbolo do modo e o estado, que
+    vêm no fim por esta ordem (nome, estado, símbolo, letra). A letra só se tira se a seguir ao
+    resto vem um estado ou um símbolo (como em da_regra: «Plano B» é um nome)."""
+    t = " ".join((titulo or "").split())
+    m = re.fullmatch(r"(.+) [A-Z]{1,2}", t)
+    if m and (any(m.group(1).endswith(" " + x) for x in SIMBOLOS_DO_MODO.values())
+              or _acaba_em_estado(m.group(1))):
+        t = m.group(1)
+    for simbolo in SIMBOLOS_DO_MODO.values():
+        if t.endswith(" " + simbolo):
+            t = t[:-len(simbolo) - 1]
+            break
+    fim = _acaba_em_estado(t)
+    return t[:-len(fim) - 1] if fim else t
+
+
+def _acaba_em_estado(t):
+    """O estado conhecido com que o texto acaba (a seguir a um espaço), ou ""."""
+    for estado in (*FASES_FIXAS, *ESTADOS_PR, *ESTADOS_ANTIGOS, ESTADO_ARQUIVAR):
+        if t.endswith(" " + estado):
+            return estado
+    m = re.search(r" (🔨 US\d+/\d+)$", t)
+    return m.group(1) if m else ""
+
+
+def e_o_titulo_desta_sessao(entrada):
+    """#288: o set_session_title do MCP foi chamado para ESTA sessão e correu bem. O env
+    CLAUDE_CODE_REMOTE_SESSION_ID é `cse_<X>` e o id do MCP é `session_<X>`: compara-se o que vem
+    depois do primeiro `_`. Sem o env não se sabe, e não se faz nada."""
+    meu = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or ""
+    do_mcp = (entrada.get("tool_input") or {}).get("session_id")
+    if "_" not in meu or not isinstance(do_mcp, str) or "_" not in do_mcp:
+        return False
+    if meu.split("_", 1)[1] != do_mcp.split("_", 1)[1] or not meu.split("_", 1)[1]:
+        return False
+    resposta = entrada.get("tool_response")
+    return not (isinstance(resposta, dict) and (resposta.get("is_error") or resposta.get("error")))
+
+
 def tratar_estado(evento, entrada):
     cwd = entrada.get("cwd") or os.getcwd()
     nome_f, entrada_f, resultado_f = "", {}, None
+    if (evento == "PostToolUse" and (entrada.get("tool_name") or "").endswith("set_session_title")
+            and na_nuvem() and e_o_titulo_desta_sessao(entrada)):
+        sess = entrada.get("session_id") or "sem-id"
+        with estado_sessao(sess) as guardado:
+            com_reserva = bool(reserva_ou_guardada(sess, guardado))
+        if not com_reserva:  # com reserva o fluxo normal continua: o título já é da regra
+            nome = nome_do_titulo((entrada.get("tool_input") or {}).get("title"))
+            if nome:
+                tornar_nome(sess, nome)
+        return
     if evento == "PostToolUse" and entrada.get("tool_name") == "Bash" and any(
             LANCADOR_DECLARADO.match(seg)
             for seg in SEPARADORES.split((entrada.get("tool_input") or {}).get("command") or "")):

@@ -69,7 +69,7 @@ hook do estado troca o nome desta sessão de `SKILL` para `SKILL LANÇADOR`
 num lançador `SKILL`, a primeira sessão lançada fica `SKILL`, as outras
 `SKILL 2`, `SKILL 3`… Na app, segue o pedido que o hook devolve para mudar o
 título. Na nuvem, se o hook não tiver nome guardado (contentor novo), o pedido
-manda pôr « LANÇADOR» ao título que lá está e guardá-lo com o `--nome`.
+manda pôr « LANÇADOR» ao título que lá está e guardá-lo (o hook guarda o nome a partir do `set_session_title`).
 Num contentor novo da nuvem, o hook volta a mandar esse pedido sozinho, uma vez, à
 primeira mensagem dele (spec 057): não é preciso correr o `--lancador` outra vez.
 

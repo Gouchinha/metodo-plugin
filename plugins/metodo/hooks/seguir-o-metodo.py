@@ -23,27 +23,21 @@ maneira como a sessão começava e depois das respostas às perguntas.
   Claude ou pergunta, ou diz porque é trivial e tenta de novo. Sub-agentes
   (agent_id na entrada) passam sempre.
 - PreToolUse de AskUserQuestion (spec 025, US2): antes de o seletor abrir, as
-  perguntas desse bloco têm de estar escritas no chat, na vertical — o início de
+  perguntas desse bloco devem estar escritas no chat, na vertical — o início de
   cada pergunta numa linha que abre com o seu número (1.) e o rótulo de cada opção
   numa linha que abre com o seu marcador (1a, 1b…, palavra inteira); antes do
   marcador só espaços, tópico, citação ou negrito, por isso um parágrafo corrido
-  é recusado (#265). A comparação ignora maiúsculas, acentos, pontuação, negrito, crases
+  não conta (#265). A comparação ignora maiúsculas, acentos, pontuação, negrito, crases
   e o sufixo «(Recommended)»/«(Recomendada)» que o seletor acrescenta. Lê do
   transcript o texto que o Claude escreveu desde a última mensagem dele, no mesmo
   turno ou em mensagens anteriores: blocos `text` e as narrações (a plataforma
   grava às vezes o texto escrito antes de uma ferramenta como bloco `thinking`
   de assinatura «narration»); nunca pensamento verdadeiro nem resultados de
-  ferramentas. Se falta alguma coisa, recusa dizendo o que falta (que pergunta,
-  que opção). Depois de uma recusa no turno a verificação passa a ser tolerante,
-  pela estrutura e só sobre o texto visível escrito depois da última recusa: sem
-  texto nenhum (o texto às vezes não está no transcript quando o hook corre)
-  passa; com texto que tenha, em início de linha, um marcador por pergunta (1.,
-  2.…) e um por opção (1a, 1b…) do bloco que vai abrir, passa, sem comparar o
-  texto (o Claude muda perguntas e rótulos entre tentativas, e uma regra «por
-  bloco» recusava 2 a 5 vezes); com texto sem marcadores (um resumo em prosa)
-  recusa outra vez, a dizer que um resumo não chega. No máximo duas recusas por
-  turno: à terceira tentativa passa sempre, para nunca entrar em ciclo. Um
-  seletor respondido volta a armar a guarda. Sub-agentes passam.
+  ferramentas. Se falta alguma coisa, NÃO recusa: o seletor abre sempre e vai só
+  um lembrete em contexto, a dizer o que faltou (que pergunta, que opção) e a
+  pedir a lista antes do próximo seletor (decisão dele, 2026-12-08: mais vale o
+  seletor sem lista do que a lista sem seletor). Sem texto visível no passo do
+  seletor (a lista pode ainda não estar gravada) não avisa. Sub-agentes passam.
 
 - Stop (spec 056): uma pergunta em texto livre no fim da resposta, sem seletor, é
   recusada (`decision: block`). Olha para o texto visível escrito depois da última
@@ -367,17 +361,12 @@ def texto_visivel(d):
 
 
 def o_turno_ate_aqui(transcript):
-    """(texto escrito no chat, recusas por gastar, texto escrito depois da última recusa, texto do passo),
-    desde a última mensagem dele. O texto é o
+    """(texto escrito no chat, texto do passo), desde a última mensagem dele. O texto é o
     visível: os blocos `text` das mensagens do assistente e as narrações, nunca o pensamento
-    nem resultados de ferramentas. «Recusas por gastar»: quantos AskUserQuestion deste turno
-    voltaram com erro (a recusa deste hook, seja qual for o formato do resultado, ou o seletor
-    fechado) sem que um seletor tenha sido respondido depois — seja ou não o mesmo bloco, porque
-    o Claude reescreve o bloco entre tentativas. O terceiro valor é o texto visível escrito depois
-    do último AskUserQuestion recusado. O quarto é o texto visível do passo do seletor: o escrito depois
-    do último resultado de ferramenta (#283: é aí que a lista vai, e é o que às vezes ainda não está
-    gravado quando o hook corre)."""
-    partes, perguntas, recusas, depois, passo = [], set(), 0, [], []
+    nem resultados de ferramentas. O segundo é o texto visível do passo do seletor: o escrito
+    depois do último resultado de ferramenta (#283: é aí que a lista vai, e é o que às vezes
+    ainda não está gravado quando o hook corre)."""
+    partes, passo = [], []
     with open(transcript, encoding="utf-8") as f:  # um transcript ilegível rebenta aqui e deixa passar
         for linha in f:
             try:
@@ -385,39 +374,14 @@ def o_turno_ate_aqui(transcript):
             except ValueError:
                 continue
             if ES.mensagem_humana(d):
-                partes, perguntas, recusas, depois, passo = [], set(), 0, [], []
+                partes, passo = [], []
                 continue
             if d.get("type") == "assistant":
                 partes += texto_visivel(d)
-                depois += texto_visivel(d)
                 passo += texto_visivel(d)
             if ES.blocos(d, "tool_result"):
                 passo = []
-            perguntas |= {b.get("id") for b in ES.blocos(d, "tool_use") if b.get("name") == "AskUserQuestion"}
-            for b in ES.blocos(d, "tool_result"):
-                if b.get("tool_use_id") in perguntas:
-                    recusas = recusas + 1 if b.get("is_error") else 0
-                    if b.get("is_error"):
-                        depois = []
-    return "\n".join(partes), recusas, "\n".join(depois), "\n".join(passo)
-
-
-def sem_marcadores(entrada_da_ferramenta, escrito):
-    """Verificação tolerante (depois de uma recusa): os marcadores que faltam em início de linha
-    (`1.` por pergunta, `1a` por opção), sem comparar texto; None se a entrada é estranha."""
-    perguntas = entrada_da_ferramenta.get("questions") if isinstance(entrada_da_ferramenta, dict) else None
-    if not isinstance(perguntas, list) or not perguntas:
-        return None
-    faltas = []
-    for n, p in enumerate(perguntas, 1):
-        if not isinstance(p, dict) or not isinstance(p.get("options"), list):
-            return None
-        if not re.search(rf"^[\s*_-]*{n}\s*[.)](?!\d)", escrito, re.M):
-            faltas.append(f"{n}.")
-        for letra, _ in zip("abcdefghijklmnopqrstuvwxyz", p["options"]):
-            if not re.search(rf"^[\s*_-]*{n}{letra}(?!\w)", escrito, re.M):
-                faltas.append(f"{n}{letra}")
-    return faltas
+    return "\n".join(partes), "\n".join(passo)
 
 
 def falta_no_chat(entrada_da_ferramenta, escrito):
@@ -446,41 +410,30 @@ def falta_no_chat(entrada_da_ferramenta, escrito):
     return faltas
 
 
+LEMBRETE_DO_SELETOR = ("Não vi no chat a lista deste seletor (falta: {faltas}). Se não a escreveste, escreve-a "
+                       "antes do próximo seletor (1., 1a…); não reabras este.")
+
+
 def perguntas_no_chat(entrada):
-    """025 US2: recusa o AskUserQuestion se as perguntas e opções não estão escritas no chat."""
+    """025 US2: lembrete, não recusa. O AskUserQuestion abre sempre (decisão dele, 2026-12-08: «prefiro
+    ter o AskUserQuestion sem lista, quando não dá mesmo, do que lista sem AskUserQuestion»); se as
+    perguntas e opções não estão escritas no chat, vai só um lembrete em contexto. Sem permissionDecision."""
     if entrada.get("agent_id"):
         return  # sub-agente: ninguém lê o chat dele
     transcript = entrada.get("transcript_path") or ""
     if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
         return
     try:
-        escrito, recusas, depois, passo = o_turno_ate_aqui(transcript)
+        escrito, passo = o_turno_ate_aqui(transcript)
     except (OSError, UnicodeDecodeError):
         return
-    # Depois de uma recusa neste turno a verificação é tolerante, só pela estrutura e só sobre o texto
-    # escrito depois dela: o Claude reescreve perguntas e rótulos entre tentativas (visto em sessões
-    # reais, 2 a 5 recusas seguidas) e o texto às vezes não está no transcript quando o hook corre,
-    # por isso sem texto passa e com marcadores passa; um resumo em prosa é recusado outra vez. À
-    # terceira tentativa passa sempre. Um seletor respondido volta a armar a guarda.
     # #283: sem texto visível no passo do seletor (depois da última ferramenta), a guarda não vê o que
-    # lá se escreveu: a lista ainda pode não estar gravada. Só recusa quando vê texto sem a lista;
-    # recusar às cegas fazia abrir o mesmo seletor duas e três vezes.
+    # lá se escreveu: a lista ainda pode não estar gravada. Só avisa quando vê texto sem a lista.
     if not passo.strip():
-        return
-    if recusas >= 2:
-        return
-    if recusas:
-        if not depois.strip():
-            return
-        faltas = sem_marcadores(entrada.get("tool_input"), depois)
-        if faltas:
-            negar(f"{PERGUNTAS_NO_CHAT} Um resumo não chega: escreve no texto visível cada pergunta numa "
-                  f"linha com o número (1., 2.) e cada opção na sua linha com o marcador 1a, 1b…; "
-                  f"faltam {', '.join(faltas)}. Não reabras o seletor sem escrever antes essa lista.")
         return
     faltas = falta_no_chat(entrada.get("tool_input"), escrito)
     if faltas:
-        negar(f"{PERGUNTAS_NO_CHAT} Falta no chat: {'; '.join(faltas)}. Escreve-a antes de reabrir o seletor.")
+        contexto("PreToolUse", LEMBRETE_DO_SELETOR.format(faltas="; ".join(faltas)))
 
 
 def negar(razao):
