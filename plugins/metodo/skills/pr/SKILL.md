@@ -24,6 +24,16 @@ verificação do passo 1 corre depois dela (a subida muda a árvore, e a
 verificação é por árvore). **Numa sessão de lote ninguém sobe: sobe o
 lançador, ao juntar.**
 
+**O workflow dos testes no terreno** (spec 063), antes da verificação do passo
+1: `python3 <plugin>/pendentes.py instalar <raiz do repo>` (`<plugin>` é a pasta
+dois níveis acima desta skill). Se disser `instalado` ou `atualizado`, o
+workflow `.github/workflows/pendentes.yml` vai num commit próprio,
+`ci: workflow pendentes, spec 063`, dentro da PR, **antes do commit da versão**
+(a versão é sempre o último commit), e a descrição diz-o numa linha. A própria
+PR já estreia o workflow: o `pull_request: closed` lê o workflow do commit do
+merge, por isso os testes desta PR já nascem como issues. Com `já em dia` ou
+`regime dos ficheiros`, não há nada a commitar.
+
 1. **A verificação do repo** (spec 033), e ver passar. Onde corre decide o
    quanto:
    - **no servidor**, pela fila da máquina (a partir da pasta desta skill,
@@ -127,7 +137,9 @@ descrição diz «Merge: teu — merge: dele».
    (abre a issue `vez:minha` do que continua em falta, sem duplicar). Uma CI
    vermelha não se redispara: trata-se como qualquer CI vermelha. Na resposta
    depois do merge, uma linha: «Efeitos do merge: CI e Pendentes ok», ou o que
-   faltou e a issue aberta.
+   faltou e a issue aberta. A linha «Pendentes: a PR não disse o que testar»
+   (ou «o repo não tem o workflow pendentes») não é falta, mas diz-se na
+   resposta depois do merge (spec 063).
 4. Se ele disser «não fundas» ou «quero ver antes»: `disable_pr_auto_merge` (ou
    o `gh api -X DELETE` abaixo), e a linha da descrição passa a «Merge: teu».
 5. A sessão, a cada push numa PR com auto-merge ligado, volta a correr
@@ -324,8 +336,13 @@ testar na app" em vez de inventar passos.
 Esta lista vive na descrição da PR e no relatório do fecho, numa secção com o
 título «Depois do merge, testar» e um ponto por item da lista (`- …`). **Nas
 issues** (spec 045), o workflow `pendentes` cria no merge uma issue
-`vez:terreno` por ponto: a sessão não as cria, e numa PR interna escreve-se
-«nada a testar na app» para não nascer nenhuma. **Nos ficheiros**, não vai para
+`vez:terreno` por ponto (o `/metodo:pr` leva-o aos repos que ainda não o têm,
+spec 063): a sessão não as cria, e numa PR interna escreve-se
+«nada a testar na app» para não nascer nenhuma. Numa PR que fecha mais de uma
+issue (um lote), cada ponto acaba com a issue de onde vem, `(#M)`: só contam as
+referências entre parênteses (um `#2` solto num passo é um número, não uma
+issue); o workflow põe-na no teste como «Issue de origem», e a versão sai do commit
+`chore: versão` (spec 063). **Nos ficheiros**, não vai para
 «Por confirmar no terreno» do `docs/EM-CURSO.md`, nem ao abrir a PR nem quando
 ele faz merge: só entra se ele a marcar na pergunta do fim do `/metodo:fecho`
 (spec 021).

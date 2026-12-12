@@ -27,9 +27,12 @@ GITHUB_REPOSITORY, GITHUB_TOKEN e, se existir, GITHUB_API_URL.
   pendentes-<N>`, `cancel-in-progress: false`): duas corridas para a mesma PR
   (o merge e um disparo à mão) esperam uma pela outra em vez de criarem issues
   duplicadas.
+- O corpo de cada issue diz a versão em que o ponto entrou e a issue de origem
+  (spec 063): a versão sai do último commit `chore: versão X.Y.Z` da PR.
 - Qualquer outro evento: sai 0 sem fazer nada.
 
     pendentes.py workflow    imprime o workflow, com este script lá dentro
+    pendentes.py instalar [pasta]    escreve-o em .github/workflows/pendentes.yml (spec 063)
 
 O workflow gera-se daqui (uma só fonte): os repos são privados e um workflow não
 chega a ficheiros de outro repo privado. O teste do kit falha se o
@@ -116,6 +119,18 @@ class Api:
                 return todas
             pagina += 1
 
+    def listar_commits_da_pr(self, repo, numero):
+        """Todos os commits da PR, pela ordem da API (paginado)."""
+        todos = []
+        pagina = 1
+        while True:
+            consulta = urllib.parse.urlencode({"per_page": POR_PAGINA, "page": pagina})
+            lote = self.pedir("GET", f"/repos/{repo}/pulls/{numero}/commits?{consulta}") or []
+            todos.extend(lote)
+            if len(lote) < POR_PAGINA:
+                return todos
+            pagina += 1
+
     def criar_issue(self, repo, titulo, corpo, labels):
         self.pedir("POST", f"/repos/{repo}/issues", {"title": titulo, "body": corpo, "labels": list(labels)})
 
@@ -173,6 +188,12 @@ def _nada_a_testar(ponto):
     return texto.lstrip("*_`").lower().startswith(NADA_A_TESTAR)
 
 
+def tem_seccao(descricao):
+    """A descrição abre a secção «Depois do merge, testar» (spec 063)? Um ponto
+    «nada a testar» conta como secção presente; só a falta da secção é que não."""
+    return any(_abre_seccao(l) for l in (descricao or "").replace("\r\n", "\n").split("\n"))
+
+
 def pontos_por_testar(descricao):
     """Os pontos de todas as secções «Depois do merge, testar», por ordem: cada
     um é o texto original do item de lista de topo (até 3 espaços de recuo), com
@@ -224,8 +245,84 @@ def marcador(pr, k):
     return f"<!-- terreno: pr-{pr}-{k} -->"
 
 
-def corpo_do_ponto(ponto, pr, url, k):
-    return (f"{ponto}\n\nDa PR #{pr}: {url}\n\n"
+_COMMIT_DE_VERSAO = re.compile(r"chore: versão (\d+\.\d+\.\d+)\s*")
+_FECHA = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s*#(\d+)(?!\w)", re.IGNORECASE)
+_ENTRE_PARENTESES = re.compile(r"\(\s*#\d+(?:\s*,\s*#\d+)*\s*\)")
+
+
+def versao_da_pr(commits):
+    """A versão do último commit (pela ordem da lista) cujo assunto é
+    `chore: versão X.Y.Z`; None se não há (ou se a resposta não é uma lista;
+    os itens que não são objectos ignoram-se)."""
+    versao = None
+    if not isinstance(commits, list):
+        return None
+    for c in commits:
+        if not isinstance(c, dict):
+            continue
+        assunto = ((c.get("commit") or {}).get("message") or "").split("\n", 1)[0]
+        m = _COMMIT_DE_VERSAO.fullmatch(assunto)
+        if m:
+            versao = m.group(1)
+    return versao
+
+
+def _numeros(achados, pr):
+    vistos = []
+    for n in map(int, achados):
+        if n != pr and n not in vistos:
+            vistos.append(n)
+    return vistos
+
+
+def issues_fechadas(descricao, pr):
+    """Os `#M` que a descrição fecha (`Closes`, `Fixes`, `Resolves`…), sem
+    repetidos e sem a própria PR. Não contam as linhas das secções «Depois do
+    merge, testar», as de blocos de código (```) nem as citadas (`>`)."""
+    uteis = []
+    na_seccao = em_codigo = False
+    for linha in (descricao or "").replace("\r\n", "\n").split("\n"):
+        if linha.lstrip().startswith("```"):
+            em_codigo = not em_codigo
+            continue
+        if em_codigo:
+            continue
+        if _abre_seccao(linha):
+            na_seccao = True
+            continue
+        if na_seccao and _fecha_seccao(linha):
+            na_seccao = False
+        if na_seccao or linha.lstrip().startswith(">"):
+            continue
+        uteis.append(linha)
+    return _numeros(_FECHA.findall("\n".join(uteis)), pr)
+
+
+def issues_do_ponto(ponto, pr):
+    """As referências entre parênteses do texto do ponto, `(#M)` ou `(#a, #b)`,
+    em qualquer sítio dele, sem repetidas e sem a PR. Um `#2` solto («o passo #2»)
+    é um número, não uma issue."""
+    achados = []
+    for grupo in _ENTRE_PARENTESES.findall(ponto):
+        achados += re.findall(r"#(\d+)", grupo)
+    return _numeros(achados, pr)
+
+
+def linha_de_origem(ponto, pr, fechadas):
+    """A linha «Issue de origem» do corpo, ou None."""
+    do_ponto = issues_do_ponto(ponto, pr)
+    if do_ponto:
+        return ("Issue de origem: " if len(do_ponto) == 1 else "Issues de origem: ") + ", ".join(f"#{n}" for n in do_ponto)
+    if len(fechadas) == 1:
+        return f"Issue de origem: #{fechadas[0]}"
+    if fechadas:
+        return "Issues que a PR fecha: " + ", ".join(f"#{n}" for n in fechadas)
+    return None
+
+
+def corpo_do_ponto(ponto, pr, url, k, versao=None, origem=None):
+    extra = "".join(f"\n{linha}" for linha in (f"Versão: {versao}" if versao else None, origem) if linha)
+    return (f"{ponto}\n\nDa PR #{pr}: {url}{extra}\n\n"
             f"Fecha quando estiver testado; se falhou, comenta.\n\n{marcador(pr, k)}\n")
 
 
@@ -272,13 +369,19 @@ def criar_testes(evento, repo, api):
     if not pontos:
         return
     existentes = marcadores_existentes(api.listar_issues_desde(repo, pr["merged_at"]))
-    for k, ponto in enumerate(pontos, 1):
-        m = f"pr-{pr['number']}-{k}"
-        if m in existentes:
-            continue
+    por_criar = [(k, p) for k, p in enumerate(pontos, 1) if f"pr-{pr['number']}-{k}" not in existentes]
+    if not por_criar:
+        return
+    try:
+        versao = versao_da_pr(api.listar_commits_da_pr(repo, pr["number"]))
+    except Exception as e:  # sem versão, mas os testes criam-se na mesma
+        print(f"AVISO: não li os commits da PR #{pr['number']}, as issues vão sem versão: {e}", file=sys.stderr)
+        versao = None
+    fechadas = issues_fechadas(pr.get("body"), pr["number"])
+    for k, ponto in por_criar:
         api.criar_issue(repo, titulo(texto_do_ponto(ponto)),
-                        corpo_do_ponto(ponto, pr["number"], pr["html_url"], k), [VEZ_TERRENO])
-        existentes.add(m)
+                        corpo_do_ponto(ponto, pr["number"], pr["html_url"], k, versao,
+                                       linha_de_origem(ponto, pr["number"], fechadas)), [VEZ_TERRENO])
 
 
 def numero_da_pr(evento):
@@ -374,6 +477,37 @@ def workflow_deste_script():
         return workflow(f.read())
 
 
+# --- instalar (spec 063) ----------------------------------------------------
+
+REGIME_DOS_FICHEIROS = "regime dos ficheiros: os testes no terreno não vão para issues"
+
+
+def instalar(pasta):
+    """Escreve o workflow numa pasta de um repo git. Devolve o código de saída."""
+    if not os.path.exists(os.path.join(pasta, ".git")):
+        print(f"ERRO: {pasta} não é um repo git (sem .git)", file=sys.stderr)
+        return 2
+    destino = os.path.join(pasta, ".github", "workflows", "pendentes.yml")
+    if (not os.path.exists(destino)
+            and any(os.path.exists(os.path.join(pasta, "docs", f)) for f in ("EM-CURSO.md", "ideias.md"))):
+        print(REGIME_DOS_FICHEIROS)  # só vale enquanto o workflow não existe
+        return 0
+    texto = workflow_deste_script()
+    try:
+        with open(destino, encoding="utf-8") as f:
+            atual = f.read()
+    except FileNotFoundError:
+        atual = None
+    if atual == texto:
+        print("já em dia")
+        return 0
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(texto)
+    print("instalado" if atual is None else "atualizado")
+    return 0
+
+
 # --- a entrada --------------------------------------------------------------
 
 def main(argv=None):
@@ -381,8 +515,10 @@ def main(argv=None):
     if argv == ["workflow"]:
         sys.stdout.write(workflow_deste_script())
         return 0
+    if argv and argv[0] == "instalar" and len(argv) <= 2:
+        return instalar(argv[1] if len(argv) == 2 else os.getcwd())
     if argv:
-        print("uso: pendentes.py [workflow]", file=sys.stderr)
+        print("uso: pendentes.py [workflow | instalar [pasta]]", file=sys.stderr)
         return 2
     nome = os.environ.get("GITHUB_EVENT_NAME", "")
     if nome not in ("issue_comment", "pull_request", "workflow_dispatch"):

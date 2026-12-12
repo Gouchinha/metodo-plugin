@@ -959,7 +959,8 @@ do contentor na nuvem, que é o da sessão ou se acrescenta com `add_repo`):
    ainda não, não se sobe. Se a `main` subiu entretanto, o conflito só na
    versão resolve-se ficando com a dela e voltando a subir;
 4. corre a **verificação completa** sobre o conjunto (acima), e só com ela
-   verde segue;
+   verde segue; o lote também leva o workflow `pendentes` se o repo o não tiver
+   (o passo do `/metodo:pr`, spec 063, num commit antes da verificação);
 5. faz **um só push** da branch de integração e abre **uma só PR**, com:
    - o título a dizer que é um lote e quais as features (`Lote A: 030, 031,
      033`);

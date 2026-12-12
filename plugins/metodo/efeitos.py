@@ -9,6 +9,9 @@ disparado:
     CI: ok | a correr | falta (nenhuma corrida no commit <sha7>)
         | vermelha (<conclusão>, <ligação>)
     Pendentes: ok (k de k) | a correr | falta (x de k: pr-N-2, …) | nada a criar
+        | a PR não disse o que testar
+        | o workflow pendentes está desligado
+        | o repo não tem o workflow pendentes (entra na próxima PR)
 
 A CI só se confere se o repo tem `.github/workflows/ci.yml` activo: contam as
 corridas desse workflow no commit do merge (`merge_commit_sha`) e decidem a cor
@@ -20,6 +23,14 @@ merge, testar» da PR (o `pontos_por_testar` do `pendentes.py`, importado) têm 
 ter cada um a sua issue com o marcador `<!-- terreno: pr-<N>-<k> -->`; se faltam
 mas há uma corrida do `pendentes.yml` na fila ou a correr desde o `merged_at`, o
 estado é `Pendentes: a correr` (não `falta`, e o `--disparar` não dispara).
+Spec 063: com o `pendentes.yml` e uma PR sem a secção (um «nada a testar» conta
+como secção), a linha é `a PR não disse o que testar`; sem o `pendentes.yml` e
+com pontos por testar há três casos: o `pendentes.yml` existe mas não está activo
+(`o workflow pendentes está desligado`); não existe e o repo está no regime dos
+ficheiros (`docs/EM-CURSO.md` ou `docs/ideias.md` na base da PR: não diz nada);
+não existe e não está (`o repo não tem o workflow pendentes`; outro erro da API
+na leitura conta como não estar). São avisos, não
+faltas: não mudam a saída, não disparam nada e não entram na issue do `--issue`.
 
 Saídas: 0 tudo ok (ou nada a conferir), 3 algo a correr e nada em falta, 4 algo
 em falta ou vermelho, 2 erro de uso, erro da API ou PR por fundir.
@@ -110,9 +121,23 @@ def paginar(api, caminho, **consulta):
         pagina += 1
 
 
-def workflows_activos(api, repo):
+def workflows_do_repo(api, repo):
+    """(activos, todos): os paths dos workflows activos e de todos os que o repo lista."""
     r = api("GET", f"repos/{repo}/actions/workflows?per_page={POR_PAGINA}") or {}
-    return {w["path"] for w in r.get("workflows", []) if w.get("state") == "active"}
+    todos = r.get("workflows", [])
+    return {w["path"] for w in todos if w.get("state") == "active"}, {w["path"] for w in todos}
+
+
+def no_regime_dos_ficheiros(api, repo, base):
+    """O repo tem `docs/EM-CURSO.md` ou `docs/ideias.md` na base? Qualquer erro da
+    API conta como «não»."""
+    for f in ("docs/EM-CURSO.md", "docs/ideias.md"):
+        try:
+            api("GET", f"repos/{repo}/contents/{f}?" + urllib.parse.urlencode({"ref": base}))
+            return True
+        except ErroApi:
+            pass
+    return False
 
 
 def estado_da_ci(api, repo, pr):
@@ -149,6 +174,8 @@ def estado_dos_pendentes(api, repo, pr):
     pendentes = carregar_pendentes()
     pontos = pendentes.pontos_por_testar(pr.get("body"))
     if not pontos:
+        if not pendentes.tem_seccao(pr.get("body")):
+            return "sem lista", "Pendentes: a PR não disse o que testar"
         return "ok", "Pendentes: nada a criar"
     issues = paginar(api, f"repos/{repo}/issues", state="all", since=pr["merged_at"])
     existentes = pendentes.marcadores_existentes(issues)
@@ -196,7 +223,7 @@ def verificar(api, repo, numero, com_disparo, com_issue):
     if not pr.get("merged"):
         print(f"ERRO: a PR #{numero} ainda não foi fundida: não há efeitos por conferir", file=sys.stderr)
         return 2
-    activos = workflows_activos(api, repo)
+    activos, todos = workflows_do_repo(api, repo)
     efeitos = []  # (nome, workflow, inputs, estado, linhas)
     if ".github/workflows/ci.yml" in activos:
         estado, linha = estado_da_ci(api, repo, pr)
@@ -204,6 +231,14 @@ def verificar(api, repo, numero, com_disparo, com_issue):
     if ".github/workflows/pendentes.yml" in activos:
         estado, linha = estado_dos_pendentes(api, repo, pr)
         efeitos.append(["Pendentes", "pendentes.yml", {"pr": str(numero)}, estado, [linha]])
+    elif carregar_pendentes().pontos_por_testar(pr.get("body")):
+        linha = None
+        if ".github/workflows/pendentes.yml" in todos:
+            linha = "Pendentes: o workflow pendentes está desligado"
+        elif not no_regime_dos_ficheiros(api, repo, pr["base"]["ref"]):
+            linha = "Pendentes: o repo não tem o workflow pendentes (entra na próxima PR)"
+        if linha:
+            efeitos.append(["Pendentes", "pendentes.yml", None, "sem workflow", [linha]])
     for e in efeitos:
         print(e[4][0])
         if com_disparo and e[3] == "falta":
