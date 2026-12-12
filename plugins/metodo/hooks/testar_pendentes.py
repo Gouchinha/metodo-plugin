@@ -373,6 +373,22 @@ class IssuesFechadas(unittest.TestCase):
         self.assertEqual(pendentes.issues_fechadas(
             "Closes #10\n\n## Depois do merge, testar\n\n- Confirmar que o fix #7 continua bom\n", 99), [10])
 
+    def test_closes_depois_da_lista_de_testes_sem_titulo_entre_eles(self):
+        # o corpo da PR #309, resumido
+        d = ("## Depois do merge, testar\n\n- Abrir o ecrã e ver o botão\n"
+             "- Confirmar o aviso\n\nSem preview nesta PR.\n"
+             "Merge: teu — a CI está verde.\n\nCloses #305\nCloses #306\n")
+        self.assertEqual(pendentes.issues_fechadas(d, 309), [305, 306])
+
+    def test_ponto_com_continuacao_indentada_nao_conta(self):
+        d = ("## Depois do merge, testar\n\n- Ver o botão\n  e confirmar que closes #9\n"
+             "\n  mais uma linha: fixes #10\n- Outro ponto\n\nCloses #5\n")
+        self.assertEqual(pendentes.issues_fechadas(d, 99), [5])
+
+    def test_ponto_que_diz_fix_nao_conta_mesmo_com_closes_a_seguir(self):
+        d = "## Depois do merge, testar\n\n- Ver que o fix #7 está bom\n\nCloses #8\n"
+        self.assertEqual(pendentes.issues_fechadas(d, 99), [8])
+
     def test_sem_palavra_de_fecho_nao_conta(self):
         self.assertEqual(pendentes.issues_fechadas("Ver #5 e relacionada com #6", 99), [])
         self.assertEqual(pendentes.issues_fechadas(None, 99), [])

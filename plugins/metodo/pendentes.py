@@ -277,10 +277,14 @@ def _numeros(achados, pr):
 
 def issues_fechadas(descricao, pr):
     """Os `#M` que a descrição fecha (`Closes`, `Fixes`, `Resolves`…), sem
-    repetidos e sem a própria PR. Não contam as linhas das secções «Depois do
-    merge, testar», as de blocos de código (```) nem as citadas (`>`)."""
+    repetidos e sem a própria PR. Não contam as linhas dos pontos das secções
+    «Depois do merge, testar» (o item de lista de topo e as suas linhas
+    indentadas, com a regra do `pontos_por_testar`), as de blocos de código
+    (```) nem as citadas (`>`). As outras linhas da secção (um `Closes #N`
+    depois da lista, sem título entre eles) contam."""
     uteis = []
-    na_seccao = em_codigo = False
+    na_seccao = em_codigo = em_ponto = False
+    recuo = 0  # o recuo da linha de abertura do ponto em curso
     for linha in (descricao or "").replace("\r\n", "\n").split("\n"):
         if linha.lstrip().startswith("```"):
             em_codigo = not em_codigo
@@ -288,12 +292,23 @@ def issues_fechadas(descricao, pr):
         if em_codigo:
             continue
         if _abre_seccao(linha):
-            na_seccao = True
+            na_seccao, em_ponto = True, False
             continue
         if na_seccao and _fecha_seccao(linha):
-            na_seccao = False
-        if na_seccao or linha.lstrip().startswith(">"):
+            na_seccao = em_ponto = False
+        if linha.lstrip().startswith(">"):
             continue
+        if na_seccao:
+            if not linha.strip():
+                continue  # uma linha em branco não fecha o ponto
+            n = _recuo(linha)
+            item = _ITEM.fullmatch(linha.strip()) if n < 4 else None
+            if n and not (item and (not em_ponto or n <= recuo)):
+                continue  # continuação do ponto em curso (ou indentada sem ponto)
+            if item:
+                em_ponto, recuo = True, n
+                continue
+            em_ponto = False
         uteis.append(linha)
     return _numeros(_FECHA.findall("\n".join(uteis)), pr)
 
